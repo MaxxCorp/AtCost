@@ -79,6 +79,7 @@
         if (providerType === "berlin-de-mh-calendar") return m.berlin_de_mh_calendar ? m.berlin_de_mh_calendar() : "Berlin.de (MH)";
         if (providerType === "kultur-ring") return m.kultur_ring ? m.kultur_ring() : "Kultur Ring";
         if (providerType === "wp-the-events-calendar") return m.wp_the_events_calendar ? m.wp_the_events_calendar() : "WP Events Calendar";
+        if (providerType === "wp-ac-calendar") return m.wp_ac_calendar ? m.wp_ac_calendar() : "WP AC Calendar";
         if (providerType === "email") return m.email_brevo ? m.email_brevo() : "Email (Brevo)";
         if (providerType === "instagram") return "Instagram";
         if (providerType === "nebenan-de") return "Nebenan.de";

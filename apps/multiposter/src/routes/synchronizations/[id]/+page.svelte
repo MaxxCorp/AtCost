@@ -108,6 +108,7 @@
         if (providerType === "microsoft-resources") return "Microsoft Resources & Rooms";
         if (providerType === "email") return "E-Mail (Brevo)";
         if (providerType === "instagram") return "Instagram";
+        if (providerType === "wp-ac-calendar") return m.wp_ac_calendar ? m.wp_ac_calendar() : "WP AC Calendar";
         return providerType;
     }
 

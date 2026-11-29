@@ -16,6 +16,7 @@ import {
 import { eq, and } from '@ac/db';
 import { getEntityContacts } from '../contacts';
 import { WpTheEventsCalendarProvider } from './providers/wp-the-events-calendar';
+import { WpAcCalendarProvider } from './providers/wp-ac-calendar';
 import { BerlinDeMhCalendarProvider } from './providers/berlin-de-mh-calendar';
 import { BerlinDeMainCalendarProvider } from './providers/berlin-de-main-calendar';
 import { GoogleCalendarProvider } from './providers/google-calendar';
@@ -731,6 +732,12 @@ describe('SyncService - Bulk Sync', () => {
 		it('marks WpTheEventsCalendarProvider as supportsNativeRecurrence = false', () => {
 			const wpProvider = new WpTheEventsCalendarProvider();
 			expect(wpProvider.supportsNativeRecurrence).toBe(false);
+		});
+
+		it('marks WpAcCalendarProvider as supportsNativeRecurrence = true and registers it on SyncService', () => {
+			const acCalProvider = new WpAcCalendarProvider();
+			expect(acCalProvider.supportsNativeRecurrence).toBe(true);
+			expect((service as any).providers.get('wp-ac-calendar')).toBe(WpAcCalendarProvider);
 		});
 
 		it('marks BerlinDeMhCalendarProvider as supportsNativeRecurrence = false and rejects series sync', () => {

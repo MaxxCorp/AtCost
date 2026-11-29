@@ -56,7 +56,7 @@
 	import { createContactSchema, updateContactSchema } from "@ac/validations";
 	import { getContactFilterGroups } from "#lib/filters/index.js";
 	import { getDerivedEventContacts, type DerivedRecipientContact, isEmployeeContact } from "#lib/filters/synchronizations.js";
-	import { testMicrosoftTarget } from "../../../routes/synchronizations/test-target.remote";
+	import { testMicrosoftTarget, testWpAcCalendarTarget } from "../../../routes/synchronizations/test-target.remote";
 	import {
 		listMicrosoftMailboxes,
 		listMicrosoftCalendars,
@@ -125,6 +125,14 @@
 			name: "WP The Events Calendar",
 			description:
 				"Push events to WordPress site with The Events Calendar plugin",
+			icon: Calendar,
+			available: true,
+		},
+		{
+			id: "wp-ac-calendar" as const,
+			name: "WP AC Calendar",
+			description:
+				"Sync events with WordPress AC Calendar plugin (ac-calendar)",
 			icon: Calendar,
 			available: true,
 		},
@@ -223,6 +231,43 @@
 	let wpBaseUrl = $state(untrack(() => initialData?.settings?.baseUrl || ""));
 	let wpUsername = $state(untrack(() => initialData?.settings?.username || ""));
 	let wpAppPassword = $state(untrack(() => initialData?.settings?.applicationPassword || ""));
+	let acCalBaseUrl = $state(untrack(() => initialData?.settings?.baseUrl || ""));
+	let acCalAuthMethod = $state<"api-key" | "basic">(
+		untrack(() => {
+			const hasBasic = Boolean(initialData?.credentials?.username || initialData?.settings?.username);
+			const hasApiKey = Boolean(initialData?.credentials?.apiKey || initialData?.settings?.apiKey);
+			return hasBasic && !hasApiKey ? "basic" : "api-key";
+		})
+	);
+	let acCalApiKey = $state(untrack(() => initialData?.credentials?.apiKey || initialData?.settings?.apiKey || ""));
+	let acCalUsername = $state(untrack(() => initialData?.credentials?.username || initialData?.settings?.username || ""));
+	let acCalAppPassword = $state(untrack(() => initialData?.credentials?.applicationPassword || initialData?.settings?.applicationPassword || ""));
+	let acCalDefaultCategory = $state(untrack(() => initialData?.settings?.defaultCategory || ""));
+	let acCalHighlightTag = $state(untrack(() => initialData?.settings?.highlightTag || ""));
+	let acCalHighlightBadge = $state(untrack(() => initialData?.settings?.highlightBadge || ""));
+	let acCalTesting = $state(false);
+	let acCalTestResult = $state<{ success: boolean; message: string } | null>(null);
+
+	async function runAcCalConnectionTest() {
+		acCalTesting = true;
+		acCalTestResult = null;
+		try {
+			acCalTestResult = await testWpAcCalendarTarget({
+				baseUrl: acCalBaseUrl,
+				apiKey: acCalAuthMethod === "api-key" ? acCalApiKey : undefined,
+				username: acCalAuthMethod === "basic" ? acCalUsername : undefined,
+				applicationPassword: acCalAuthMethod === "basic" ? acCalAppPassword : undefined,
+				direction,
+			});
+		} catch (err: any) {
+			acCalTestResult = {
+				success: false,
+				message: err?.message || "Connection test failed",
+			};
+		} finally {
+			acCalTesting = false;
+		}
+	}
 	let mhUsername = $state(untrack(() => initialData?.credentials?.username || ""));
 	let mhPassword = $state(untrack(() => initialData?.credentials?.password || ""));
 	let krUsername = $state(untrack(() => initialData?.credentials?.username || ""));
@@ -1042,6 +1087,7 @@
 			selectedProvider === "berlin-de-mh-calendar" ||
 			selectedProvider === "kultur-ring" ||
 			selectedProvider === "wp-the-events-calendar" ||
+			selectedProvider === "wp-ac-calendar" ||
 			selectedProvider === "eventbrite" ||
 			selectedProvider === "meetup" ||
 			selectedProvider === "seniorennetz-berlin" ||
@@ -2132,6 +2178,160 @@
 				<p class="text-xs text-gray-500 mt-1">
 					Application password generated in WordPress user profile
 				</p>
+			</div>
+		{/if}
+
+		{#if selectedProvider === "wp-ac-calendar"}
+			<div>
+				<label for="acCalBaseUrl" class="block text-sm font-medium text-gray-700 mb-1">
+					WordPress Site URL
+				</label>
+				<input
+					{...fields.settings.baseUrl.as("url")}
+					id="acCalBaseUrl"
+					bind:value={acCalBaseUrl}
+					placeholder="https://yoursite.com"
+					class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+				/>
+				<p class="text-xs text-gray-500 mt-1">
+					The base URL of your WordPress site running the AC Calendar plugin
+				</p>
+			</div>
+
+			<div class="space-y-2">
+				<span class="block text-sm font-medium text-gray-700">Authentication Method</span>
+				<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+					<button
+						type="button"
+						onclick={() => {
+							acCalAuthMethod = "api-key";
+							acCalTestResult = null;
+						}}
+						class="px-3 py-2 text-left rounded-lg border text-sm transition-colors {acCalAuthMethod === 'api-key'
+							? 'border-blue-600 bg-blue-50 text-blue-900 font-medium'
+							: 'border-gray-300 hover:bg-gray-50 text-gray-700'}"
+					>
+						API Key (Recommended)
+					</button>
+					<button
+						type="button"
+						onclick={() => {
+							acCalAuthMethod = "basic";
+							acCalTestResult = null;
+						}}
+						class="px-3 py-2 text-left rounded-lg border text-sm transition-colors {acCalAuthMethod === 'basic'
+							? 'border-blue-600 bg-blue-50 text-blue-900 font-medium'
+							: 'border-gray-300 hover:bg-gray-50 text-gray-700'}"
+					>
+						WordPress Application Password
+					</button>
+				</div>
+			</div>
+
+			{#if acCalAuthMethod === "api-key"}
+				<div>
+					<label for="acCalApiKey" class="block text-sm font-medium text-gray-700 mb-1">
+						AC Calendar API Key
+					</label>
+					<input
+						{...fields.credentials.apiKey.as("password")}
+						id="acCalApiKey"
+						bind:value={acCalApiKey}
+						placeholder="ac_live_..."
+						class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+					/>
+					<p class="text-xs text-gray-500 mt-1">
+						Generate a scoped key (events:write) in WordPress Admin → AC Calendar → API Hub
+					</p>
+				</div>
+			{:else}
+				<div>
+					<label for="acCalUsername" class="block text-sm font-medium text-gray-700 mb-1">
+						WordPress Username
+					</label>
+					<input
+						{...fields.credentials.username.as("text")}
+						id="acCalUsername"
+						bind:value={acCalUsername}
+						placeholder="admin"
+						class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+					/>
+				</div>
+				<div>
+					<label for="acCalAppPassword" class="block text-sm font-medium text-gray-700 mb-1">
+						Application Password
+					</label>
+					<input
+						{...fields.credentials.applicationPassword.as("password")}
+						id="acCalAppPassword"
+						bind:value={acCalAppPassword}
+						placeholder="abcd 1234 efgh 5678 ijkl"
+						class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+					/>
+				</div>
+			{/if}
+
+			<div>
+				<label for="acCalDefaultCategory" class="block text-sm font-medium text-gray-700 mb-1">
+					Default Category (Optional)
+				</label>
+				<input
+					{...fields.settings.defaultCategory.as("text")}
+					id="acCalDefaultCategory"
+					bind:value={acCalDefaultCategory}
+					placeholder="e.g., Workshops (optional, comma-separated)"
+					class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+				/>
+			</div>
+
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+				<div>
+					<label for="acCalHighlightTag" class="block text-sm font-medium text-gray-700 mb-1">
+						Highlight Tag (Optional)
+					</label>
+					<input
+						{...fields.settings.highlightTag.as("text")}
+						id="acCalHighlightTag"
+						bind:value={acCalHighlightTag}
+						placeholder="e.g., Highlight"
+						class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+					/>
+				</div>
+				<div>
+					<label for="acCalHighlightBadge" class="block text-sm font-medium text-gray-700 mb-1">
+						Highlight Badge (Optional)
+					</label>
+					<input
+						{...fields.settings.highlightBadge.as("text")}
+						id="acCalHighlightBadge"
+						bind:value={acCalHighlightBadge}
+						placeholder="e.g., Featured"
+						class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+					/>
+				</div>
+			</div>
+
+			<div class="pt-1 flex flex-wrap items-center gap-3">
+				<button
+					type="button"
+					disabled={acCalTesting || !acCalBaseUrl.trim()}
+					onclick={runAcCalConnectionTest}
+					class="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+				>
+					<RefreshCw class="h-4 w-4 {acCalTesting ? 'animate-spin' : ''}" />
+					{acCalTesting ? "Testing..." : "Test Connection"}
+				</button>
+
+				{#if acCalTestResult}
+					<div class="flex items-center gap-1.5 text-sm {acCalTestResult.success ? 'text-green-700' : 'text-red-700'}">
+						{#if acCalTestResult.success}
+							<CheckCircle2 class="h-4 w-4 shrink-0" />
+						{:else}
+							<AlertCircle class="h-4 w-4 shrink-0" />
+						{/if}
+						<span>{acCalTestResult.message}</span>
+					</div>
+				{/if}
 			</div>
 		{/if}
 

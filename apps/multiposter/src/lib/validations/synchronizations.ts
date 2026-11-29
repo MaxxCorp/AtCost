@@ -15,6 +15,9 @@ export const synchronizationBaseSchema = v.object({
         baseUrl: v.optional(v.string()),
         username: v.optional(v.string()),
         applicationPassword: v.optional(v.string()),
+        defaultCategory: v.optional(v.string()),
+        highlightTag: v.optional(v.string()),
+        highlightBadge: v.optional(v.string()),
         profileId: v.optional(v.string()),
         einrichtungId: v.optional(v.string()),
         einrichtungName: v.optional(v.string()),
@@ -310,6 +313,15 @@ export const listMicrosoftContactFoldersSchema = v.optional(v.object({
     currentFolderId: v.optional(v.string()),
 }));
 export type ListMicrosoftContactFoldersInput = v.InferOutput<typeof listMicrosoftContactFoldersSchema>;
+
+export const testWpAcCalendarTargetSchema = v.object({
+    baseUrl: v.pipe(v.string(), v.minLength(1, 'WordPress Site URL is required')),
+    apiKey: v.optional(v.string()),
+    username: v.optional(v.string()),
+    applicationPassword: v.optional(v.string()),
+    direction: v.optional(v.picklist(['pull', 'push', 'bidirectional'])),
+});
+export type TestWpAcCalendarTargetInput = v.InferOutput<typeof testWpAcCalendarTargetSchema>;
 
 
 

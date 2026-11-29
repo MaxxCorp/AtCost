@@ -1,7 +1,8 @@
 import { command } from '$app/server';
 import { getAuthenticatedUser, ensureAccess } from '#lib/server/authorization.js';
-import { testMicrosoftTargetSchema } from '#lib/validations/synchronizations.js';
+import { testMicrosoftTargetSchema, testWpAcCalendarTargetSchema } from '#lib/validations/synchronizations.js';
 import { MicrosoftGraphClient } from '#lib/server/sync/providers/microsoft/index.js';
+import { WpAcCalendarProvider } from '#lib/server/sync/providers/wp-ac-calendar.js';
 
 /**
  * Command: Test target access and connection to Microsoft 365
@@ -38,4 +39,52 @@ export const testMicrosoftTarget = command(testMicrosoftTargetSchema, async (inp
 		mailbox: input.mailboxEmail || 'primary',
 		message: `Unsupported target type: ${input.type}`
 	};
+});
+
+/**
+ * Command: Test connection and credentials against a WordPress AC Calendar plugin site
+ */
+export const testWpAcCalendarTarget = command(testWpAcCalendarTargetSchema, async (input) => {
+	const user = getAuthenticatedUser();
+	ensureAccess(user, 'synchronizations', 'use');
+
+	try {
+		const provider = new WpAcCalendarProvider();
+		await provider.initialize({
+			id: 'test-wp-ac-calendar',
+			userId: user.id,
+			providerId: 'wp-ac-calendar',
+			providerType: 'wp-ac-calendar',
+			direction: input.direction || 'push',
+			enabled: true,
+			credentials: {
+				apiKey: input.apiKey || undefined,
+				username: input.username || undefined,
+				applicationPassword: input.applicationPassword || undefined
+			},
+			settings: {
+				baseUrl: input.baseUrl
+			},
+			createdAt: new Date(),
+			updatedAt: new Date()
+		});
+
+		const ok = await provider.validateConnection();
+		if (ok) {
+			return {
+				success: true,
+				message: 'Connected to WP AC Calendar successfully.'
+			};
+		}
+
+		return {
+			success: false,
+			message: 'Could not authenticate or reach the AC Calendar REST API at this URL.'
+		};
+	} catch (error: any) {
+		return {
+			success: false,
+			message: error?.message || 'Connection test failed.'
+		};
+	}
 });

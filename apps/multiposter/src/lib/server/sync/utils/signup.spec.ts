@@ -62,6 +62,7 @@ describe('sync signup utilities', () => {
 				'google-calendar',
 				'microsoft-calendar',
 				'wp-the-events-calendar',
+				'wp-ac-calendar',
 				'eventbrite',
 				'meetup',
 				'bewegungsatlas-berlin',

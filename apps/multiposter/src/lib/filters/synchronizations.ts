@@ -16,6 +16,7 @@ export function getSynchronizationFilterGroups(m?: any): FilterGroup[] {
                 { id: "berlin-de-mh-calendar", label: "Berlin.de (M-H)" },
                 { id: "kultur-ring", label: m?.kultur_ring ? m.kultur_ring() : "Kultur Ring" },
                 { id: "wp-the-events-calendar", label: "WP The Events Calendar" },
+                { id: "wp-ac-calendar", label: m?.wp_ac_calendar ? m.wp_ac_calendar() : "WP AC Calendar" },
                 { id: "email", label: "E-Mail (Brevo)" },
                 { id: "instagram", label: "Instagram" },
             ],

@@ -105,6 +105,8 @@
 			return m.kultur_ring ? m.kultur_ring() : "Kultur Ring";
 		if (providerType === "wp-the-events-calendar")
 			return m.wp_the_events_calendar();
+		if (providerType === "wp-ac-calendar")
+			return m.wp_ac_calendar ? m.wp_ac_calendar() : "WP AC Calendar";
 		if (providerType === "email") return m.email_brevo();
 		if (providerType === "instagram") return "Instagram";
 		return providerType;

@@ -33,6 +33,10 @@ export const variables = defineEnvVars({
 	WP_EVENTS_CALENDAR_BASE_URL: { schema: (input) => input ?? '' },
 	WP_EVENTS_CALENDAR_USERNAME: { schema: (input) => input ?? '' },
 	WP_EVENTS_CALENDAR_APP_PASSWORD: { schema: (input) => input ?? '' },
+	WP_AC_CALENDAR_BASE_URL: { schema: (input) => input ?? '' },
+	WP_AC_CALENDAR_API_KEY: { schema: (input) => input ?? '' },
+	WP_AC_CALENDAR_USERNAME: { schema: (input) => input ?? '' },
+	WP_AC_CALENDAR_APP_PASSWORD: { schema: (input) => input ?? '' },
 	REDIS_URL: { schema: (input) => input ?? '' },
 	BLOB_READ_WRITE_TOKEN: { schema: (input) => input ?? '' }
 });

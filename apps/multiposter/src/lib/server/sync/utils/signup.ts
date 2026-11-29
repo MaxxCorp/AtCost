@@ -31,6 +31,7 @@ export const SYNC_PROVIDER_CAPABILITIES: Record<ProviderType, SyncProviderCapabi
 	'google-calendar': { supportsHtmlDescription: true },
 	'microsoft-calendar': { supportsHtmlDescription: true },
 	'wp-the-events-calendar': { supportsHtmlDescription: true },
+	'wp-ac-calendar': { supportsHtmlDescription: true },
 	eventbrite: { supportsHtmlDescription: true },
 	meetup: { supportsHtmlDescription: true },
 	'bewegungsatlas-berlin': { supportsHtmlDescription: true },

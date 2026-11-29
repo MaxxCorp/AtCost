@@ -60,6 +60,7 @@ import { BerlinDeMainCalendarProvider } from './providers/berlin-de-main-calenda
 import { BerlinDeMhCalendarProvider } from './providers/berlin-de-mh-calendar';
 import { KulturRingProvider } from './providers/kultur-ring';
 import { WpTheEventsCalendarProvider } from './providers/wp-the-events-calendar';
+import { WpAcCalendarProvider } from './providers/wp-ac-calendar';
 import { EventbriteProvider } from './providers/eventbrite';
 import { MeetupProvider } from './providers/meetup';
 import { SeniorennetzBerlinProvider } from './providers/seniorennetz-berlin';
@@ -110,6 +111,7 @@ export class SyncService {
 		this.registerProvider('berlin-de-main-calendar', BerlinDeMainCalendarProvider);
 		this.registerProvider('berlin-de-mh-calendar', BerlinDeMhCalendarProvider);
 		this.registerProvider('wp-the-events-calendar', WpTheEventsCalendarProvider);
+		this.registerProvider('wp-ac-calendar', WpAcCalendarProvider);
 		this.registerProvider('eventbrite', EventbriteProvider);
 		this.registerProvider('meetup', MeetupProvider);
 		this.registerProvider('seniorennetz-berlin', SeniorennetzBerlinProvider);
@@ -937,7 +939,13 @@ export class SyncService {
 						const isModified = r.event.updatedAt && lastSyncedAt && new Date(r.event.updatedAt) > lastSyncedAt;
 						priority = isModified ? 3 : 4;
 					}
-					itemsToSync.push({ id: r.event.id, entityType: 'event', action: 'sync', _priority: priority } as any);
+					itemsToSync.push({
+						id: r.event.id,
+						entityType: 'event',
+						action: 'sync',
+						_priority: priority,
+						_isException: Boolean(r.event.recurringEventId) ? 1 : 0
+					} as any);
 				} else if (existingExternalId) {
 					itemsToSync.push({
 						id: r.event.id,
@@ -1026,9 +1034,15 @@ export class SyncService {
 		}
 
 		// Sort items by priority: unpublish (1) -> unsynced (2) -> modified (3) -> already synced (4)
-		itemsToSync.sort((a, b) => ((a as any)._priority ?? 2) - ((b as any)._priority ?? 2));
+		// Within the same priority, process series masters/regular events before exceptions
+		itemsToSync.sort((a, b) => {
+			const pDiff = ((a as any)._priority ?? 2) - ((b as any)._priority ?? 2);
+			if (pDiff !== 0) return pDiff;
+			return ((a as any)._isException ?? 0) - ((b as any)._isException ?? 0);
+		});
 		for (const item of itemsToSync) {
 			delete (item as any)._priority;
+			delete (item as any)._isException;
 		}
 
 		// If queue is empty, finish immediately
@@ -1914,6 +1928,7 @@ export class SyncService {
 		if (external.startTimeZone !== undefined) result.startTimeZone = external.startTimeZone;
 		if (external.endDateTime !== undefined) result.endDateTime = external.endDateTime;
 		if (external.endTimeZone !== undefined) result.endTimeZone = external.endTimeZone;
+		if (external.isAllDay !== undefined) result.isAllDay = external.isAllDay;
 		if (external.attendees !== undefined) result.attendees = external.attendees as any;
 		if (external.recurrence !== undefined) result.recurrence = external.recurrence;
 		if (external.reminders !== undefined) result.reminders = external.reminders as any;
@@ -2438,6 +2453,7 @@ export class SyncService {
 			preferredLanguage,
 			signUp,
 			location: venue?.name || internal.location || undefined,
+			isAllDay: Boolean(internal.isAllDay),
 			startDateTime,
 			startTimeZone: internal.startTimeZone || 'UTC',
 			endDateTime,
@@ -2466,6 +2482,10 @@ export class SyncService {
 				ticketPriceUnknown: Boolean(internal.ticketPriceUnknown),
 				registrationRequired: isEvent ? internal.signUpMode === 'required' : undefined,
 				signUpMode: isEvent ? (internal.signUpMode ?? 'off') : undefined,
+				exdates: Array.isArray(internal.exdates) && internal.exdates.length > 0 ? internal.exdates : undefined,
+				recurringEventId: internal.recurringEventId ?? undefined,
+				isException: Boolean(internal.isException) || undefined,
+				originalStartTime: internal.originalStartTime ?? undefined,
 				...(roomBookingsManagedByResourceProvider ? { roomBookingsManagedByResourceProvider: true } : {})
 			}
 		};
@@ -3106,6 +3126,15 @@ export class SyncService {
 		}
 
 		const externalItem = await this.mapInternalToExternal(itemRow, config.providerType, batchContext, config);
+		if (itemRow?.recurringEventId) {
+			const masterExternalId = campContent.items?.[itemRow.recurringEventId]?.syncs?.[config.id]?.externalId;
+			if (masterExternalId) {
+				externalItem.metadata = {
+					...(externalItem.metadata || {}),
+					masterExternalId
+				};
+			}
+		}
 
 		let finalExternalId = existingExternalId;
 		let finalEtag: string | null | undefined = existingItemSync?.etag || legacyMapping?.etag;

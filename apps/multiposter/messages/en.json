@@ -683,6 +683,7 @@
 	"berlin_de_mh_series_sync_not_allowed": "Event series cannot be synchronized to Berlin.de (Marzahn-Hellersdorf Calendar) due to the editorial approval system.",
 	"berlin_de_series_sync_not_allowed": "Event series cannot be synchronized to Berlin.de calendars due to the editorial approval system.",
 	"wp_the_events_calendar": "WP The Events Calendar",
+	"wp_ac_calendar": "WP AC Calendar",
 	"email_brevo": "E-Mail (Brevo)",
 	"previous": "Previous",
 	"next": "Next",
