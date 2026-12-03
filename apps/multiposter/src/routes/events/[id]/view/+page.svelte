@@ -55,9 +55,13 @@
     import {
         isSignUpClosed,
         formatSignUpClosureDateDisplay,
-        formatSignUpClosureTimeText,
-        normalizeSignUpRecurrence,
     } from "#lib/utils/event-signup.js";
+    import {
+        isSeriesMaster,
+        getAllSeriesOccurrences,
+        getSeriesRootId,
+        resolveDefaultSeriesOccurrence,
+    } from "#lib/utils/event-series.js";
     import { getLocale } from "#lib/paraglide/runtime.js";
 
     import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
@@ -73,11 +77,36 @@
     } from "#lib/utils/kiosk-flat-helpers.js";
 
     const eventId = $derived(page.params.id || "");
+    const exactParam = $derived(page.url.searchParams.get("exact"));
+    const isPinnedOccurrence = $derived(exactParam === "1" || exactParam === "true");
     const eventQuery = $derived(
         isRealtimeCapabilityReady()
             ? (preferLiveQuery() ? readEventLive(eventId) : readEvent(eventId))
             : null
     );
+
+    const redirectTargetHref = $derived.by(() => {
+        const ev = eventQuery?.current;
+        if (!ev || isPinnedOccurrence || !isSeriesMaster(ev)) return null;
+        const target = resolveDefaultSeriesOccurrence(ev);
+        if (!target || !target.id || target.id === ev.id) return null;
+        const qs = page.url.searchParams.toString();
+        return `/events/${target.id}/view${qs ? `?${qs}` : ""}`;
+    });
+
+    let lastRedirectedHref: string | null = null;
+    $effect(() => {
+        if (redirectTargetHref && redirectTargetHref !== lastRedirectedHref) {
+            lastRedirectedHref = redirectTargetHref;
+            void goto(redirectTargetHref, { replace: true, reset: false });
+        } else if (!redirectTargetHref) {
+            lastRedirectedHref = null;
+        }
+    });
+
+    function getOccurrenceViewHref(occId: string, rootId: string | null): string {
+        return rootId && occId === rootId ? `/events/${occId}/view?exact=1` : `/events/${occId}/view`;
+    }
 
     const session = authClient.useSession();
     // Check if the user is authorized to edit
@@ -114,6 +143,7 @@
     let dismissedAutoSignUpKey = $state<string | null>(null);
 
     const autoSignUpKey = $derived.by(() => {
+        if (redirectTargetHref) return null;
         const ev = eventQuery?.current;
         const signupParam = page.url.searchParams.get("signup");
         if (
@@ -233,14 +263,15 @@
     {@attach realtimeEntitySync("event", () => eventId, () => refreshRemoteResource(eventQuery), { skipWhenLiveQuerySupported: true })}
 >
     <div class="max-w-7xl mx-auto">
-        {#if !eventQuery || (eventQuery.loading && !eventQuery.current)}
+        {#if !eventQuery || (eventQuery.loading && !eventQuery.current) || redirectTargetHref}
             <LoadingSection message={m.loading_event_data()} />
         {:else if eventQuery.current}
             {@const event = eventQuery.current}
             {#key event.id}
                 {@const hasDescription = !!(event.description && event.description.trim().length > 0)}
                 {@const recurrenceRule = (Array.isArray(event.recurrence) ? event.recurrence[0] : typeof event.recurrence === "string" ? event.recurrence : null) || (event as any).seriesMaster?.recurrence?.[0] || null}
-                {@const eventInstances = event.instances || []}
+                {@const seriesRootId = getSeriesRootId(event)}
+                {@const allOccurrences = isSeriesEvent(event) ? getAllSeriesOccurrences(event) : []}
                 {@const hasContact = !!(event.resolvedContact && event.resolvedContact.isPublic !== false)}
                 {@const canViewInternal = checkCanEdit(event)}
                 {@const displayLocations = getVisibleEventLocations(event, { allowInternal: canViewInternal })}
@@ -339,16 +370,9 @@
                     </div>
 
                     {#if event.signUpMode === 'recommended' || event.signUpMode === 'required'}
-                        {@const signUpRecRules = !event.recurringEventId && !String(event.id || '').includes('_inst_') && isSeriesEvent(event) ? normalizeSignUpRecurrence(event.signUpRecurrence) : null}
-                        {@const signUpClosed = signUpRecRules
-                            ? eventInstances.length > 0 && eventInstances.every((inst: any) => inst.signUpClosureDate && isSignUpClosed(event.signUpMode, inst.signUpClosureDate))
-                            : isSignUpClosed(event.signUpMode, event.signUpClosureDate)}
-                        {@const signUpRecText = signUpRecRules ? formatRecurrenceText(signUpRecRules, { includeEnd: false, locale: getLocale(), dtstart: event.signUpClosureDate }) : ''}
-                        {@const signUpRecTime = signUpRecRules ? formatSignUpClosureTimeText(event.signUpClosureDate, getLocale()) : ''}
+                        {@const signUpClosed = isSignUpClosed(event.signUpMode, event.signUpClosureDate)}
                         {@const formattedClosure = event.signUpMode === 'required'
-                            ? (signUpRecText
-                                ? (signUpRecTime ? `${signUpRecText}, ${signUpRecTime}` : signUpRecText)
-                                : formatSignUpClosureDateDisplay(event.signUpClosureDate, getLocale()))
+                            ? formatSignUpClosureDateDisplay(event.signUpClosureDate, getLocale())
                             : ''}
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border {event.signUpMode === 'required' ? (signUpClosed ? 'bg-red-50/70 border-red-200' : 'bg-amber-50/70 border-amber-200') : 'bg-blue-50/70 border-blue-200'}">
                             <div class="space-y-1.5 min-w-0">
@@ -367,11 +391,11 @@
                                                 : m.sign_up_closes_on({ date: formattedClosure })}
                                         </span>
                                     {/if}
-                                    <span class="text-sm text-gray-700">
-                                        {signUpClosed
-                                            ? m.sign_up_closed_notice()
-                                            : (m.sign_up_modal_intro?.() || 'Reserve your spot or manage an existing reservation.')}
-                                    </span>
+                                    {#if signUpClosed && !formattedClosure}
+                                        <span class="text-sm text-gray-700">
+                                            {m.sign_up_closed_notice()}
+                                        </span>
+                                    {/if}
                                 </div>
                             </div>
                             <Button
@@ -579,18 +603,19 @@
                                                         <span>{recurrenceRule ? formatRecurrenceText(recurrenceRule, { dtstart: event.startDateTime }) : m.series_badge()}</span>
                                                     </div>
 
-                                                    {#if eventInstances.length > 0}
+                                                    {#if allOccurrences.length > 0}
                                                         <div class="space-y-1.5">
                                                             <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
                                                                 <Calendar size={12} class="text-indigo-500" />
-                                                                <span>{m.all_instances_count?.({ count: eventInstances.length }) ?? `${eventInstances.length} ${m.instances()}`}</span>
+                                                                <span>{m.all_instances_count?.({ count: allOccurrences.length }) ?? `${allOccurrences.length} ${m.instances()}`}</span>
                                                             </div>
                                                             <div class="flex flex-wrap items-center gap-1.5 max-h-52 overflow-y-auto pr-1 py-0.5">
-                                                                {#each eventInstances as inst (inst.id || inst.startDateTime)}
+                                                                {#each allOccurrences as inst (inst.id || inst.startDateTime)}
                                                                     {@const isCurrent = inst.id === event.id || (Boolean(event.recurringEventId) && !!inst.startDateTime && !!event.startDateTime && new Date(inst.startDateTime).getTime() === new Date(event.startDateTime).getTime())}
                                                                     {@const instLocationNames = getEventLocationNames(inst, { allowInternal: canViewInternal })}
                                                                     <a
-                                                                        href={`/events/${inst.id}/view`}
+                                                                        href={getOccurrenceViewHref(inst.id, seriesRootId)}
+                                                                        {@attach (node) => { if (isCurrent) node.scrollIntoView({ block: "nearest" }); }}
                                                                         title={`${formatFullDate(inst.startDateTime)}${inst.status === 'cancelled' ? ` – ${m.cancelled()}` : inst.status === 'tentative' ? ` – ${m.tentative()}` : ''}${instLocationNames.length > 0 ? ` • ${instLocationNames.join(', ')}` : ''}`}
                                                                         class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold tracking-tight transition-all shadow-2xs {inst.status === 'cancelled'
                                                                             ? 'bg-red-50 text-red-700 border border-red-200 hover:bg-red-100'
@@ -710,7 +735,7 @@
                                                                     {#each group.occurrences as occ (occ.id)}
                                                                         {#if occ.startDateTime}
                                                                             <a
-                                                                                href={`/events/${occ.id}/view`}
+                                                                                href={getOccurrenceViewHref(occ.id, seriesRootId)}
                                                                                 title={formatFullDate(occ.startDateTime)}
                                                                                 class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold border border-slate-200 transition-colors"
                                                                             >
@@ -949,11 +974,19 @@
                     bind:open={() => signUpDialogOpen, setSignUpDialogOpen}
                     eventId={event.id}
                     eventSummary={event.summary}
+                    startDateTime={event.startDateTime ?? null}
                     signUpMode={event.signUpMode || "off"}
                     signUpClosureDate={event.signUpClosureDate ?? null}
                     resolvedSignUpContact={event.resolvedSignUpContact ?? null}
                     locations={displayLocations}
-                    onSuccess={() => { if (!preferLiveQuery()) void refreshRemoteResource(eventQuery); }}
+                    occurrences={allOccurrences}
+                    onSuccess={(submittedEventId?: string) => {
+                        if (submittedEventId && submittedEventId !== event.id) {
+                            void goto(getOccurrenceViewHref(submittedEventId, seriesRootId), { replace: true, reset: false });
+                            return;
+                        }
+                        if (!preferLiveQuery()) void refreshRemoteResource(eventQuery);
+                    }}
                 />
                 {#if event.prices && event.prices.length > 0}
                     <Dialog.Root bind:open={pricesDialogOpen}>

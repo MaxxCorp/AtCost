@@ -834,14 +834,17 @@
 										loading: m.loading(),
 									}, getLocale())}
 								</span>
-								{#if useUpcomingSummary}
-									<span
-										class="ml-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 dark:bg-blue-950/80 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/60 shrink-0"
+								{#if useUpcomingSummary && upcomingInst}
+									{@const upcomingHref = upcomingInst.id === event.id ? `/events/${upcomingInst.id}/view?exact=1` : `/events/${upcomingInst.id}/view`}
+									<a
+										href={upcomingHref}
+										onclick={() => recordActiveItem("events", event.id)}
+										class="ml-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 dark:bg-blue-950/80 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/60 hover:bg-blue-100 dark:hover:bg-blue-900/80 hover:border-blue-300 dark:hover:border-blue-700 transition-colors shrink-0"
 										title={m.series_occurrence()}
 									>
 										<Calendar class="w-3 h-3 text-blue-500 shrink-0" />
 										{hasActiveDateFilter ? m.series_occurrence() : (m.next ? m.next() : "Next")}
-									</span>
+									</a>
 								{/if}
 							</div>
 

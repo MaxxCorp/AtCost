@@ -492,10 +492,18 @@ export function sanitizePublicEvent(event: any): any | null {
 		const masterLocations = Array.isArray(event.seriesMaster.locations)
 			? filterPublicLocations(event.seriesMaster.locations)
 			: undefined;
+		const resolvedMasterSignUpMode = event.seriesMaster.signUpMode ?? event.signUpMode ?? 'off';
 		publicSeriesMaster = {
 			id: event.seriesMaster.id,
 			summary: event.seriesMaster.summary,
+			status: event.seriesMaster.status ?? 'confirmed',
+			isAllDay: Boolean(event.seriesMaster.isAllDay),
 			recurrence: event.seriesMaster.recurrence ?? null,
+			signUpMode: resolvedMasterSignUpMode,
+			signUpClosureDate:
+				resolvedMasterSignUpMode === 'required'
+					? toIsoSafe(event.seriesMaster.signUpClosureDate)
+					: null,
 			signUpRecurrence: event.seriesMaster.signUpRecurrence ?? null,
 			startDateTime: toIsoSafe(event.seriesMaster.startDateTime),
 			endDateTime: toIsoSafe(event.seriesMaster.endDateTime),

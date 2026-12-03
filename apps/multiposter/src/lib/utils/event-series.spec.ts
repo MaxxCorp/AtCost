@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isSeriesItem, isNonSeriesEvent, isVirtualInstanceId, parseVirtualInstanceId, isSeriesMaster, isSeriesInstance, isMaterializedException, getSeriesRootId, getAllSeriesOccurrences, getUpcomingOccurrence, doesOccurrenceOverlapRange } from "./event-series";
+import { isSeriesItem, isNonSeriesEvent, isVirtualInstanceId, parseVirtualInstanceId, isSeriesMaster, isSeriesInstance, isMaterializedException, getSeriesRootId, getAllSeriesOccurrences, getUpcomingOccurrence, doesOccurrenceOverlapRange, isOccurrenceUpcoming, resolveDefaultSeriesOccurrence } from "./event-series";
 
 describe("event-series helper", () => {
     it("identifies standard single one-off events as non-series events", () => {
@@ -558,6 +558,164 @@ describe("event-series helper", () => {
         expect(occurrences[1].rooms).toEqual(["Room Exception Only"]);
         expect(occurrences[2].id).toBe("master-root_inst_2026-11-15T10:00:00.000Z");
         expect(occurrences[2].rooms).toEqual(["Master Room"]);
+    });
+
+    it("isOccurrenceUpcoming checks endDateTime, all-day end-of-day, and startDateTime", () => {
+        const now = new Date("2026-12-03T12:00:00.000Z").getTime();
+
+        expect(
+            isOccurrenceUpcoming(
+                { startDateTime: "2026-12-03T10:00:00.000Z", endDateTime: "2026-12-03T13:00:00.000Z" },
+                now,
+            ),
+        ).toBe(true);
+        expect(
+            isOccurrenceUpcoming(
+                { startDateTime: "2026-12-03T10:00:00.000Z", endDateTime: "2026-12-03T11:00:00.000Z" },
+                now,
+            ),
+        ).toBe(false);
+        expect(
+            isOccurrenceUpcoming(
+                { startDateTime: "2026-12-03T00:00:00.000Z", isAllDay: true },
+                now,
+            ),
+        ).toBe(true);
+        expect(
+            isOccurrenceUpcoming(
+                { startDateTime: "2026-12-02T00:00:00.000Z", isAllDay: true },
+                now,
+            ),
+        ).toBe(false);
+        expect(isOccurrenceUpcoming(null, now)).toBe(false);
+    });
+
+    it("resolveDefaultSeriesOccurrence selects Occurrence #1 when upcoming and signup is open", () => {
+        const master = {
+            id: "master-open-1",
+            startDateTime: "2026-12-10T18:00:00.000Z",
+            endDateTime: "2026-12-10T20:00:00.000Z",
+            signUpMode: "required",
+            signUpClosureDate: "2026-12-08T23:59:00.000Z",
+            instances: [
+                {
+                    id: "master-open-1_inst_2026-12-17T18:00:00.000Z",
+                    startDateTime: "2026-12-17T18:00:00.000Z",
+                    endDateTime: "2026-12-17T20:00:00.000Z",
+                    signUpClosureDate: "2026-12-15T23:59:00.000Z",
+                },
+            ],
+        };
+
+        const resolved = resolveDefaultSeriesOccurrence(master, {
+            now: new Date("2026-12-03T10:00:00.000Z"),
+        });
+        expect(resolved?.id).toBe("master-open-1");
+    });
+
+    it("resolveDefaultSeriesOccurrence advances to Occurrence #2 when Occurrence #1 is in the past", () => {
+        const master = {
+            id: "master-past-1",
+            startDateTime: "2026-12-01T18:00:00.000Z",
+            endDateTime: "2026-12-01T20:00:00.000Z",
+            signUpMode: "off",
+            instances: [
+                {
+                    id: "master-past-1_inst_2026-12-08T18:00:00.000Z",
+                    startDateTime: "2026-12-08T18:00:00.000Z",
+                    endDateTime: "2026-12-08T20:00:00.000Z",
+                },
+            ],
+        };
+
+        const resolved = resolveDefaultSeriesOccurrence(master, {
+            now: new Date("2026-12-03T10:00:00.000Z"),
+        });
+        expect(resolved?.id).toBe("master-past-1_inst_2026-12-08T18:00:00.000Z");
+    });
+
+    it("resolveDefaultSeriesOccurrence skips an upcoming occurrence whose required signup deadline already expired", () => {
+        const master = {
+            id: "master-thursdays",
+            startDateTime: "2026-12-03T18:00:00.000Z",
+            endDateTime: "2026-12-03T20:00:00.000Z",
+            signUpMode: "required",
+            signUpClosureDate: "2026-12-01T23:59:00.000Z",
+            instances: [
+                {
+                    id: "master-thursdays_inst_2026-12-10T18:00:00.000Z",
+                    startDateTime: "2026-12-10T18:00:00.000Z",
+                    endDateTime: "2026-12-10T20:00:00.000Z",
+                    signUpClosureDate: "2026-12-08T23:59:00.000Z",
+                },
+            ],
+        };
+
+        // Scanned on Wednesday Dec 2 for Thursday Dec 3 event (deadline Tuesday Dec 1 has passed)
+        const resolved = resolveDefaultSeriesOccurrence(master, {
+            now: new Date("2026-12-02T14:00:00.000Z"),
+        });
+        expect(resolved?.id).toBe("master-thursdays_inst_2026-12-10T18:00:00.000Z");
+    });
+
+    it("resolveDefaultSeriesOccurrence skips cancelled upcoming occurrences", () => {
+        const master = {
+            id: "master-cancel",
+            startDateTime: "2026-12-03T18:00:00.000Z",
+            endDateTime: "2026-12-03T20:00:00.000Z",
+            status: "cancelled",
+            instances: [
+                {
+                    id: "master-cancel_inst_2026-12-10T18:00:00.000Z",
+                    startDateTime: "2026-12-10T18:00:00.000Z",
+                    endDateTime: "2026-12-10T20:00:00.000Z",
+                    status: "confirmed",
+                },
+            ],
+        };
+
+        const resolved = resolveDefaultSeriesOccurrence(master, {
+            now: new Date("2026-12-02T10:00:00.000Z"),
+        });
+        expect(resolved?.id).toBe("master-cancel_inst_2026-12-10T18:00:00.000Z");
+    });
+
+    it("resolveDefaultSeriesOccurrence falls back to next non-cancelled upcoming occurrence when all signups are closed, and to final occurrence when all are past", () => {
+        const masterAllClosed = {
+            id: "master-closed",
+            startDateTime: "2026-12-01T18:00:00.000Z",
+            endDateTime: "2026-12-01T20:00:00.000Z",
+            signUpMode: "required",
+            signUpClosureDate: "2026-11-29T23:59:00.000Z",
+            instances: [
+                {
+                    id: "master-closed_inst_2026-12-10T18:00:00.000Z",
+                    startDateTime: "2026-12-10T18:00:00.000Z",
+                    endDateTime: "2026-12-10T20:00:00.000Z",
+                    signUpClosureDate: "2026-12-02T23:59:00.000Z",
+                    status: "cancelled",
+                },
+                {
+                    id: "master-closed_inst_2026-12-17T18:00:00.000Z",
+                    startDateTime: "2026-12-17T18:00:00.000Z",
+                    endDateTime: "2026-12-17T20:00:00.000Z",
+                    signUpClosureDate: "2026-12-02T23:59:00.000Z",
+                    status: "confirmed",
+                },
+            ],
+        };
+
+        expect(
+            resolveDefaultSeriesOccurrence(masterAllClosed, {
+                now: new Date("2026-12-03T10:00:00.000Z"),
+            })?.id,
+        ).toBe("master-closed_inst_2026-12-17T18:00:00.000Z");
+
+        expect(
+            resolveDefaultSeriesOccurrence(masterAllClosed, {
+                now: new Date("2026-12-25T10:00:00.000Z"),
+            })?.id,
+        ).toBe("master-closed_inst_2026-12-17T18:00:00.000Z");
     });
 });
 

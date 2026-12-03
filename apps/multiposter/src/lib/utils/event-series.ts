@@ -1,4 +1,5 @@
 import type { Event, Announcement } from "@ac/validations";
+import { isSignUpClosed } from "./event-signup.js";
 
 /**
  * Checks if an event or item belongs to a recurring series.
@@ -184,6 +185,8 @@ export function getAllSeriesOccurrences(masterEvent: any): SeriesOccurrenceItem[
                 summary: rootMaster.summary,
                 startDateTime: masterIso,
                 endDateTime: toIso(rootMaster.endDateTime),
+                isAllDay: Boolean(rootMaster.isAllDay),
+                signUpClosureDate: toIso(rootMaster.signUpClosureDate),
                 status: rootMaster.status || 'confirmed',
                 isMaster: true,
                 isSeriesMaster: true,
@@ -286,6 +289,80 @@ export function doesOccurrenceOverlapRange(
     }
 
     return true;
+}
+
+/**
+ * Checks whether a single occurrence has not yet ended relative to `nowMs`.
+ * Uses `endDateTime` when present, end-of-day for all-day occurrences without an explicit end,
+ * or `startDateTime` otherwise.
+ */
+export function isOccurrenceUpcoming(
+    occ: { startDateTime?: string | Date | null; endDateTime?: string | Date | null; isAllDay?: boolean | null } | null | undefined,
+    nowMs: number = Date.now(),
+): boolean {
+    if (!occ) return false;
+    if (occ.endDateTime) {
+        const endD = toValidOccurrenceDate(occ.endDateTime);
+        if (endD) return endD.getTime() >= nowMs;
+    }
+    if (occ.startDateTime) {
+        const startD = toValidOccurrenceDate(occ.startDateTime);
+        if (!startD) return false;
+        if (occ.isAllDay) {
+            const endOfDayMs = new Date(
+                startD.getFullYear(),
+                startD.getMonth(),
+                startD.getDate(),
+                23,
+                59,
+                59,
+                999,
+            ).getTime();
+            return Math.max(startD.getTime(), endOfDayMs) >= nowMs;
+        }
+        return startD.getTime() >= nowMs;
+    }
+    return false;
+}
+
+/**
+ * Resolves the best default occurrence to display for a series master:
+ * 1) Next upcoming, non-cancelled occurrence with open registration (when `signUpMode === 'required'`),
+ * 2) Next upcoming, non-cancelled occurrence (even if registration closed),
+ * 3) Any upcoming occurrence,
+ * 4) Final occurrence in the series if all are in the past.
+ */
+export function resolveDefaultSeriesOccurrence(
+    event: any,
+    options?: { now?: Date | number },
+): SeriesOccurrenceItem | null {
+    const occurrences = getAllSeriesOccurrences(event);
+    if (occurrences.length === 0) return null;
+
+    const nowDate = options?.now !== undefined
+        ? (options.now instanceof Date ? options.now : new Date(options.now))
+        : new Date();
+    const nowMs = nowDate.getTime();
+    const effectiveSignUpMode = event?.signUpMode ?? event?.seriesMaster?.signUpMode ?? "off";
+
+    const openUpcoming = occurrences.find(
+        (occ) =>
+            isOccurrenceUpcoming(occ, nowMs) &&
+            occ.status !== "cancelled" &&
+            (effectiveSignUpMode !== "required" ||
+                !isSignUpClosed("required", occ.signUpClosureDate ?? null, nowDate)),
+    );
+    if (openUpcoming) return openUpcoming;
+
+    const nonCancelledUpcoming = occurrences.find(
+        (occ) => isOccurrenceUpcoming(occ, nowMs) && occ.status !== "cancelled",
+    );
+    if (nonCancelledUpcoming) return nonCancelledUpcoming;
+
+    const anyUpcoming = occurrences.find((occ) => isOccurrenceUpcoming(occ, nowMs));
+    if (anyUpcoming) return anyUpcoming;
+
+    return occurrences[occurrences.length - 1] ?? occurrences[0] ?? null;
 }
 
 /**

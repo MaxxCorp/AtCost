@@ -164,5 +164,24 @@ describe("kiosk-flat-helpers", () => {
             );
             expect(full[0].status).toBe("cancelled");
         });
+
+        it("uses the event UUID (not series_ prefix) for qrCodePath when seriesId is present", () => {
+            const masterWithSeriesId = makeEvent({
+                id: "master-uuid-999",
+                seriesId: "legacy-series-456",
+                recurrence: ["RRULE:FREQ=WEEKLY"],
+                startDateTime: "2026-12-01T10:00:00.000Z",
+            });
+            const inst = makeEvent({
+                id: "master-uuid-999_inst_2026-12-08T10:00:00.000Z",
+                recurringEventId: "master-uuid-999",
+                seriesId: "legacy-series-456",
+                startDateTime: "2026-12-08T10:00:00.000Z",
+            });
+
+            const compressed = compressSeriesEvents([masterWithSeriesId, inst], "none");
+            expect(compressed).toHaveLength(1);
+            expect(compressed[0].qrCodePath).toBe("/api/events/master-uuid-999/qr.png");
+        });
     });
 });

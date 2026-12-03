@@ -6,6 +6,13 @@
 	import { getLocale } from "#lib/paraglide/runtime.js";
 	import { toast } from "svelte-sonner";
 	import { isSignUpClosed, formatSignUpClosureDateDisplay } from "#lib/utils/event-signup.js";
+	import { isOccurrenceUpcoming, type SeriesOccurrenceItem } from "#lib/utils/event-series.js";
+	import {
+		formatDateWeekday,
+		formatDateDay,
+		formatDateMonth,
+		formatTime,
+	} from "#lib/utils/kiosk-flat-helpers.js";
 	import { markLocalEntityMutation } from "@ac/ui";
 	import {
 		submitEventSignUp,
@@ -33,28 +40,50 @@
 		open: boolean;
 		eventId: string;
 		eventSummary: string;
+		startDateTime?: string | null;
 		signUpMode: "off" | "recommended" | "required" | string;
 		signUpClosureDate?: string | null;
 		resolvedSignUpContact?: { id?: string | null; name: string; email?: string; phone?: string } | null;
 		locations?: Array<{ id?: string; name: string }>;
-		onSuccess?: () => void;
+		occurrences?: SeriesOccurrenceItem[];
+		onSuccess?: (submittedEventId?: string) => void;
 	}
 
 	let {
 		open = $bindable(false),
 		eventId,
 		eventSummary,
+		startDateTime = null,
 		signUpMode,
 		signUpClosureDate = null,
 		resolvedSignUpContact = null,
 		locations = [],
+		occurrences = [],
 		onSuccess,
 	}: Props = $props();
 
-	const isClosed = $derived(isSignUpClosed(signUpMode, signUpClosureDate));
+	let selectedOccurrenceId = $state<string | null>(null);
+
+	const activeEventId = $derived(selectedOccurrenceId ?? eventId);
+	const activeOccurrence = $derived(
+		(occurrences ?? []).find((o) => o.id === activeEventId) ?? null
+	);
+	const activeClosureDate = $derived(
+		activeOccurrence ? (activeOccurrence.signUpClosureDate ?? null) : signUpClosureDate
+	);
+	const activeStartDateTime = $derived(
+		activeOccurrence?.startDateTime ?? startDateTime ?? null
+	);
+	const activeLocations = $derived(
+		Array.isArray(activeOccurrence?.locations) && activeOccurrence.locations.length > 0
+			? activeOccurrence.locations
+			: locations
+	);
+
+	const isClosed = $derived(isSignUpClosed(signUpMode, activeClosureDate));
 	const formattedClosureDate = $derived(
 		signUpMode === "required"
-			? formatSignUpClosureDateDisplay(signUpClosureDate, getLocale())
+			? formatSignUpClosureDateDisplay(activeClosureDate, getLocale())
 			: ""
 	);
 
@@ -80,13 +109,58 @@
 	let formError = $state<string | null>(null);
 
 	const locationNames = $derived(
-		(locations ?? [])
+		(activeLocations ?? [])
 			.map((l) => l?.name)
 			.filter(Boolean)
 			.join(", ")
 	);
 
+	const selectableOccurrences = $derived.by(() => {
+		if (!occurrences || occurrences.length <= 1) return [];
+		const nowMs = Date.now();
+		const filtered = occurrences.filter(
+			(o) => isOccurrenceUpcoming(o, nowMs) || o.id === eventId || o.id === activeEventId
+		);
+		return filtered.length > 1 ? filtered : [];
+	});
+
+	const hasVaryingTimes = $derived.by(() => {
+		const locale = getLocale();
+		const times = new Set(
+			selectableOccurrences
+				.filter((o) => !o.isAllDay && o.startDateTime)
+				.map((o) => formatTime(o.startDateTime, locale))
+				.filter(Boolean)
+		);
+		return times.size > 1;
+	});
+
+	const nextOpenOccurrence = $derived.by(() => {
+		const nowDate = new Date();
+		const nowMs = nowDate.getTime();
+		return (
+			selectableOccurrences.find(
+				(o) =>
+					o.id !== activeEventId &&
+					isOccurrenceUpcoming(o, nowMs) &&
+					o.status !== "cancelled" &&
+					(signUpMode !== "required" ||
+						!isSignUpClosed(signUpMode, o.signUpClosureDate ?? null, nowDate))
+			) ?? null
+		);
+	});
+
+	function selectOccurrence(occId: string) {
+		selectedOccurrenceId = occId === eventId ? null : occId;
+		existingContactId = undefined;
+		lookupVerifiedEmail = undefined;
+		lookupVerifiedPhone = undefined;
+		lookupNotFound = false;
+		formError = null;
+	}
+
 	function resetForm() {
+		selectedOccurrenceId = null;
 		activeTab = "new";
 		lookupEmail = "";
 		lookupPhone = "";
@@ -158,7 +232,7 @@
 		lookupLoading = true;
 		try {
 			const res = await lookupEventReservation({
-				eventId,
+				eventId: activeEventId,
 				email: cleanEmail || undefined,
 				phone: cleanPhone || undefined,
 			});
@@ -218,9 +292,9 @@
 
 		submitting = true;
 		try {
-			markLocalEntityMutation("event", [eventId]);
+			markLocalEntityMutation("event", activeEventId === eventId ? [eventId] : [activeEventId, eventId]);
 			const res = await submitEventSignUp({
-				eventId,
+				eventId: activeEventId,
 				givenName: givenName.trim(),
 				familyName: familyName.trim(),
 				emails: nonEmptyEmails,
@@ -236,7 +310,7 @@
 					? m.reservation_updated?.() || "Your reservation has been updated!"
 					: m.reservation_saved?.() || "Your registration has been confirmed!"
 			);
-			onSuccess?.();
+			onSuccess?.(activeEventId);
 			handleOpenChange(false);
 		} catch (err: any) {
 			formError = err?.message || "Failed to submit registration.";
@@ -259,9 +333,9 @@
 		cancelling = true;
 		formError = null;
 		try {
-			markLocalEntityMutation("event", [eventId]);
+			markLocalEntityMutation("event", activeEventId === eventId ? [eventId] : [activeEventId, eventId]);
 			await cancelEventReservation({
-				eventId,
+				eventId: activeEventId,
 				contactId: existingContactId,
 				email: lookupVerifiedEmail || emails.find((x) => x.trim()) || undefined,
 				phone: lookupVerifiedPhone || phones.find((x) => x.trim()) || undefined,
@@ -269,7 +343,7 @@
 			toast.success(
 				m.reservation_cancelled?.() || "Your reservation has been cancelled."
 			);
-			onSuccess?.();
+			onSuccess?.(activeEventId);
 			handleOpenChange(false);
 		} catch (err: any) {
 			formError = err?.message || "Failed to cancel reservation.";
@@ -288,6 +362,11 @@
 			</Dialog.Title>
 			<Dialog.Description class="text-sm text-gray-600">
 				<span class="font-medium text-gray-900">{eventSummary}</span>
+				{#if selectableOccurrences.length === 0 && activeStartDateTime}
+					<span class="ml-1.5 text-gray-500">
+						· {formatDateWeekday(activeStartDateTime, getLocale())} {formatDateDay(activeStartDateTime, getLocale())} {formatDateMonth(activeStartDateTime, getLocale())}
+					</span>
+				{/if}
 				{#if signUpMode === "required"}
 					<span class="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
 						{m.sign_ups_required?.() || "Required"}
@@ -327,10 +406,47 @@
 				{/if}
 			{/snippet}
 
-			<p class="text-xs text-gray-600 bg-blue-50/70 border border-blue-100 rounded-lg p-3 leading-relaxed">
-				{m.sign_up_modal_intro?.() ||
-					"Reserve your spot for this event. Only your first and last name are required; provide an email address if you would like to receive event updates or location newsletters."}
-			</p>
+			{#if selectableOccurrences.length > 1}
+				<div class="flex flex-wrap items-center gap-1.5 max-h-28 overflow-y-auto p-0.5">
+					<Calendar class="w-4 h-4 text-blue-600 shrink-0 mr-0.5" />
+					{#each selectableOccurrences as occ (occ.id)}
+						{@const isSelected = occ.id === activeEventId}
+						{@const isCancelled = occ.status === "cancelled"}
+						{@const occClosed =
+							signUpMode === "required" &&
+							isSignUpClosed(signUpMode, occ.signUpClosureDate ?? null)}
+						<button
+							type="button"
+							disabled={isCancelled}
+							onclick={() => selectOccurrence(occ.id)}
+							{@attach (node) => {
+								if (isSelected) node.scrollIntoView({ block: "nearest" });
+							}}
+							class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all {isCancelled
+								? 'bg-red-50/60 text-red-300 border-red-100 line-through cursor-not-allowed'
+								: isSelected
+									? occClosed
+										? 'bg-slate-700 text-white border-slate-700 shadow-2xs'
+										: 'bg-blue-600 text-white border-blue-600 shadow-2xs ring-2 ring-blue-600/20'
+									: occClosed
+										? 'bg-gray-100 text-gray-400 border-gray-200 hover:bg-gray-200/70 cursor-pointer'
+										: 'bg-white text-gray-800 border-gray-200 hover:border-blue-400 hover:bg-blue-50/60 cursor-pointer'}"
+						>
+							<span class={isSelected ? "opacity-85 font-medium" : "text-gray-500 font-medium"}>
+								{formatDateWeekday(occ.startDateTime, getLocale())}
+							</span>
+							<span>
+								{formatDateDay(occ.startDateTime, getLocale())} {formatDateMonth(occ.startDateTime, getLocale())}
+							</span>
+							{#if hasVaryingTimes && !occ.isAllDay && occ.startDateTime}
+								<span class={isSelected ? "opacity-85" : "text-gray-400"}>
+									· {formatTime(occ.startDateTime, getLocale())}
+								</span>
+							{/if}
+						</button>
+					{/each}
+				</div>
+			{/if}
 
 			{#if signUpMode === "required" && formattedClosureDate}
 				<div class="flex items-center gap-2 text-xs rounded-lg p-2.5 border {isClosed ? 'bg-red-50 border-red-200 text-red-800' : 'bg-amber-50 border-amber-200 text-amber-800'}">
@@ -451,6 +567,20 @@
 							{/if}
 						</div>
 					</div>
+					{#if nextOpenOccurrence}
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							onclick={() => selectOccurrence(nextOpenOccurrence.id)}
+							class="gap-1.5 border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100"
+						>
+							<Calendar class="w-3.5 h-3.5" />
+							<span>
+								{m.next?.() || "Next"}: {formatDateWeekday(nextOpenOccurrence.startDateTime, getLocale())} {formatDateDay(nextOpenOccurrence.startDateTime, getLocale())} {formatDateMonth(nextOpenOccurrence.startDateTime, getLocale())}
+							</span>
+						</Button>
+					{/if}
 					{@render signUpContactFallback()}
 				</div>
 			{:else}

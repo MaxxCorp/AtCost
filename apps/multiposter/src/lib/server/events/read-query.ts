@@ -437,6 +437,8 @@ export async function queryEventById(eventId: string): Promise<Event | null> {
 				summary: masterRecord.summary,
 				startDateTime: masterRecord.startDateTime ? (masterRecord.startDateTime instanceof Date ? masterRecord.startDateTime.toISOString() : new Date(masterRecord.startDateTime).toISOString()) : null,
 				endDateTime: masterRecord.endDateTime ? (masterRecord.endDateTime instanceof Date ? masterRecord.endDateTime.toISOString() : new Date(masterRecord.endDateTime).toISOString()) : null,
+				status: masterRecord.status || 'confirmed',
+				isAllDay: Boolean(masterRecord.isAllDay),
 				recurrence: masterRrule,
 				signUpMode: masterRecord.signUpMode ?? 'off',
 				signUpRecurrence:

@@ -275,9 +275,7 @@ export function compressSeriesEvents(
         });
 
         const first = group[0];
-        const sKey = (first as any).recurringEventId ||
-            ((first as any).seriesId ? `series_${(first as any).seriesId}` : null) ||
-            (first.id.includes('_inst_') ? first.id.split('_inst_')[0] : first.id);
+        const sKey = getSeriesRootId(first) || first.id;
 
         // Deduplicate instances for this bucket by timestamp, recording each instance's status
         const timeToInstance = new Map<number, SeriesInstanceInfo>();

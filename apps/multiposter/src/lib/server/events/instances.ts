@@ -21,7 +21,11 @@ export interface SeriesMasterSummary {
 	summary?: string | null;
 	startDateTime: string | null;
 	endDateTime: string | null;
+	status?: string | null;
+	isAllDay?: boolean;
 	recurrence?: string[] | null;
+	signUpMode?: string | null;
+	signUpClosureDate?: string | null;
 	signUpRecurrence?: string[] | null;
 	isPublic?: boolean;
 	locations?: any[];
@@ -420,7 +424,11 @@ export async function populateSeriesInstances(
 			summary: master.summary,
 			startDateTime: toIsoSafe(master.startDateTime),
 			endDateTime: toIsoSafe(master.endDateTime),
+			status: master.status || 'confirmed',
+			isAllDay: Boolean(master.isAllDay),
 			recurrence: master.recurrence,
+			signUpMode: master.signUpMode ?? 'off',
+			signUpClosureDate: toIsoSafe(master.signUpClosureDate),
 			signUpRecurrence: master.signUpRecurrence ?? null,
 			isPublic: master.isPublic !== false,
 			...(Array.isArray(master.locations)
