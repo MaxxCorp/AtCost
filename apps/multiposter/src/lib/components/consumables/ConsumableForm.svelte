@@ -5,14 +5,16 @@
     import { toast } from "svelte-sonner";
     import { Button } from "#lib/components/ui/button/index.js";
     import { goto, refreshAll } from "$app/navigation";
-    import { Calendar, MapPin, Package, Scale, Tag as TagIcon } from "@lucide/svelte";
+    import { Calendar, MapPin, Package, Scale, Tag as TagIcon, Trash2 } from "@lucide/svelte";
     import CurrencyIcon from "#lib/components/ui/CurrencyIcon.svelte";
     import { SUPPORTED_CURRENCIES, getCurrencySymbol } from "@ac/validations";
-    import { TagManager, getLastListUrl, useFormValidationFeedback, translateIssue } from "@ac/ui";
+    import { TagManager, handleDelete, getLastListUrl, useFormValidationFeedback, translateIssue } from "@ac/ui";
     import { listTags as listTagsRemote } from "../../../routes/tags/list.remote";
     import { createTag as createTagRemote } from "../../../routes/tags/new/create.remote";
     import { updateTag as updateTagRemote } from "../../../routes/tags/[id]/update.remote";
+    import { deleteTag as deleteTagRemote } from "../../../routes/tags/[id]/delete.remote";
     import { readTag as readTagRemote } from "../../../routes/tags/[id]/read.remote";
+    import { deleteConsumables } from "../../../routes/consumables/[id]/delete.remote";
     import {
         listTagCategories as listTagCategoriesRemote,
         createTagCategoryCommand,
@@ -28,6 +30,9 @@
         initialData = null,
         onSuccess = undefined,
         onCancel = undefined,
+        onDelete = undefined,
+        isDeleting = false,
+        onDeleted = undefined,
         cancelHref = "/consumables",
     }: {
         remoteFunction: any;
@@ -36,10 +41,41 @@
         initialData?: any;
         onSuccess?: (result: any) => void;
         onCancel?: () => void;
+        onDelete?: () => Promise<boolean | void> | boolean | void;
+        isDeleting?: boolean;
+        onDeleted?: (id: string) => void;
         cancelHref?: string;
     } = $props();
 
     const effectiveCancelHref = $derived(getLastListUrl("consumables", cancelHref ?? "/consumables"));
+    const targetId = $derived(initialData?.id ?? "");
+    const canDelete = $derived(isUpdating && Boolean(targetId));
+    let deleting = $state(false);
+
+    async function handleDeleteClick() {
+        if (!targetId || deleting || isDeleting) return;
+        deleting = true;
+        try {
+            if (onDelete) {
+                await onDelete();
+            } else {
+                const ok = await handleDelete({
+                    ids: [targetId],
+                    deleteFn: deleteConsumables,
+                    itemName: (m.consumable?.() || "consumable").toLowerCase(),
+                });
+                if (ok) {
+                    if (onDeleted) onDeleted(targetId);
+                    else {
+                        await refreshAll();
+                        await goto(effectiveCancelHref);
+                    }
+                }
+            }
+        } finally {
+            deleting = false;
+        }
+    }
 
     // svelte-ignore state_referenced_locally
     const rf = (remoteFunction as any).preflight(validationSchema);
@@ -287,6 +323,7 @@
                 updateRemote={updateTagRemote}
                 updateSchema={updateTagSchema}
                 readItemRemote={readTagRemote}
+                deleteItemRemote={deleteTagRemote}
                 categories={availableTagCategories}
                 categoriesRemote={listTagCategoriesRemote}
                 createCategoryRemote={createTagCategoryCommand}
@@ -300,19 +337,35 @@
         {/key}
     </div>
 
-    <div class="flex items-center justify-end gap-3 pt-2">
-        {#if onCancel}
-            <Button variant="outline" onclick={onCancel}>
-                {m.cancel?.() || 'Cancel'}
-            </Button>
-        {:else if cancelHref}
-            <Button variant="outline" href={effectiveCancelHref}>
-                {m.cancel?.() || 'Cancel'}
-            </Button>
-        {/if}
+    <div class="flex items-center justify-between gap-3 pt-2">
+        <div>
+            {#if canDelete}
+                <AsyncButton
+                    type="button"
+                    variant="destructive"
+                    loading={isDeleting || deleting}
+                    loadingLabel={m.deleting?.() || 'Deleting...'}
+                    onclick={handleDeleteClick}
+                >
+                    <Trash2 size={16} class="mr-1.5" />
+                    {m.delete?.() || 'Delete'}
+                </AsyncButton>
+            {/if}
+        </div>
+        <div class="flex items-center gap-3 ml-auto">
+            {#if onCancel}
+                <Button variant="outline" onclick={onCancel}>
+                    {m.cancel?.() || 'Cancel'}
+                </Button>
+            {:else if cancelHref}
+                <Button variant="outline" href={effectiveCancelHref}>
+                    {m.cancel?.() || 'Cancel'}
+                </Button>
+            {/if}
 
-        <AsyncButton loading={rf.pending} loadingLabel={isUpdating ? m.saving() : m.creating()} type="submit">
-            {isUpdating ? (m.save_changes?.() || 'Save Changes') : (m.create?.() || 'Create')}
-        </AsyncButton>
+            <AsyncButton loading={rf.pending} loadingLabel={isUpdating ? m.saving() : m.creating()} type="submit">
+                {isUpdating ? (m.save_changes?.() || 'Save Changes') : (m.create?.() || 'Create')}
+            </AsyncButton>
+        </div>
     </div>
 </form>

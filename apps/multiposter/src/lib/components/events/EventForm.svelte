@@ -34,6 +34,7 @@
     import { createResource } from "../../../routes/resources/new/create.remote";
     import { updateResource } from "../../../routes/resources/[id]/update.remote";
     import { readResource } from "../../../routes/resources/[id]/read.remote";
+    import { deleteResource as deleteResourceRemote } from "../../../routes/resources/[id]/delete.remote";
     import { listResources } from "../../../routes/resources/list.remote";
     import {
         createResourceSchema,
@@ -65,10 +66,12 @@
     import { createContact } from "../../../routes/contacts/new/create.remote";
     import { updateContact } from "../../../routes/contacts/[id]/update.remote";
     import { readContact } from "../../../routes/contacts/[id]/read.remote";
+    import { deleteContact } from "../../../routes/contacts/[id]/delete.remote";
     import { createContactSchema, updateContactSchema } from "@ac/validations";
     import { createLocation } from "../../../routes/locations/new/create.remote";
     import { updateLocation } from "../../../routes/locations/[id]/update.remote";
     import { readLocation } from "../../../routes/locations/[id]/read.remote";
+    import { deleteLocation } from "../../../routes/locations/[id]/delete.remote";
     import {
         createLocationSchema,
         updateLocationSchema,
@@ -142,6 +145,7 @@
     import { listTags as listTagsRemote } from "../../../routes/tags/list.remote";
     import { createTag as createTagRemote } from "../../../routes/tags/new/create.remote";
     import { updateTag as updateTagRemote } from "../../../routes/tags/[id]/update.remote";
+    import { deleteTag as deleteTagRemote } from "../../../routes/tags/[id]/delete.remote";
     import { listPrices } from "../../../routes/prices/list.remote";
     import {
         addPriceAssociation,
@@ -151,6 +155,7 @@
     import { createPrice } from "../../../routes/prices/new/create.remote";
     import { updatePrice } from "../../../routes/prices/[id]/update.remote";
     import { readPrice } from "../../../routes/prices/[id]/read.remote";
+    import { deletePrices } from "../../../routes/prices/[id]/delete.remote";
     import { createPriceSchema, updatePriceSchema } from "@ac/validations";
     import PriceForm from "#lib/components/prices/PriceForm.svelte";
     import PriceItemsSectionList from "#lib/components/prices/PriceItemsSectionList.svelte";
@@ -1926,6 +1931,7 @@
                 updateRemote={updateTagRemote}
                 updateSchema={updateTagSchema}
                 readItemRemote={readTag}
+                deleteItemRemote={deleteTagRemote}
                 categories={availableTagCategories}
                 categoriesRemote={listTagCategoriesRemote}
                 createCategoryRemote={createTagCategoryCommand}
@@ -1998,6 +2004,7 @@
                 updateRemote={updateResource}
                 updateSchema={updateResourceSchema}
                 readItemRemote={readResource}
+                deleteItemRemote={deleteResourceRemote}
                 searchPredicate={(r: any, q: string) =>
                     r.name.toLowerCase().includes(q.toLowerCase())}
                 loadingLabel={m.loading_item({
@@ -2128,6 +2135,8 @@
                     initialData: formData,
                     onSuccess,
                     onCancel,
+                    onDelete,
+                    isDeleting,
                 }: any)}
                     {#if (locationsQuery.loading && !locationsQuery.current) || (resourcesQuery.loading && !resourcesQuery.current)}
                         <div class="p-4 flex justify-center">
@@ -2150,6 +2159,8 @@
                                 initialData={formData}
                                 {onSuccess}
                                 {onCancel}
+                                {onDelete}
+                                {isDeleting}
                                 locations={availableLocations}
                                 allResources={availableResources}
                             />
@@ -2299,6 +2310,7 @@
                 updateRemote={updateLocation}
                 updateSchema={updateLocationSchema}
                 readItemRemote={readLocation}
+                deleteItemRemote={deleteLocation}
                 searchPredicate={(l: Location, q: string) => {
                     return (
                         l.name.toLowerCase().includes(q.toLowerCase()) ||
@@ -2351,6 +2363,8 @@
                     initialData: formData = null,
                     onSuccess,
                     onCancel,
+                    onDelete,
+                    isDeleting,
                 }: any)}
                     <LocationForm
                         remoteFunction={rf}
@@ -2359,6 +2373,8 @@
                         initialData={formData}
                         {onSuccess}
                         {onCancel}
+                        {onDelete}
+                        {isDeleting}
                         labels={{
                             name: m.location_name(),
                             street: m.street(),
@@ -2547,6 +2563,8 @@
         initialData: formData = {},
         onSuccess,
         onCancel,
+        onDelete,
+        isDeleting,
         id,
     }: any)}
         <ContactForm
@@ -2555,6 +2573,8 @@
             initialData={formData}
             {onSuccess}
             {onCancel}
+            {onDelete}
+            {isDeleting}
             contactId={id}
         >
             {#snippet children({ onLocationsChange }: any)}
@@ -2597,6 +2617,7 @@
                             updateRemote={updateLocation}
                             updateSchema={updateLocationSchema}
                             readItemRemote={readLocation}
+                            deleteItemRemote={deleteLocation}
                             searchPredicate={(l: any, q: string) => {
                                 return (
                                     l.name
@@ -2654,6 +2675,8 @@
                                 initialData: locFormData = null,
                                 onSuccess: locSuccess,
                                 onCancel: locCancel,
+                                onDelete: locDelete,
+                                isDeleting: locDeleting,
                             }: any)}
                                 <LocationForm
                                     remoteFunction={rfLocation}
@@ -2662,6 +2685,8 @@
                                     initialData={locFormData}
                                     onSuccess={locSuccess}
                                     onCancel={locCancel}
+                                    onDelete={locDelete}
+                                    isDeleting={locDeleting}
                                     labels={{
                                         name: m.location_name(),
                                         street: m.street(),
@@ -2750,6 +2775,7 @@
             updateRemote={updateContact}
             updateSchema={updateContactSchema}
             readItemRemote={readContact}
+            deleteItemRemote={deleteContact}
             searchPredicate={matchContactSearch}
             renderForm={sharedContactRenderForm}
         >
@@ -3319,6 +3345,7 @@
                             updateRemote={updateContact}
                             updateSchema={updateContactSchema}
                             readItemRemote={readContact}
+                            deleteItemRemote={deleteContact}
                             searchPredicate={matchContactSearch}
                             renderForm={sharedContactRenderForm}
                             noItemsLabel={m.sign_up_contact_none()}
@@ -3401,6 +3428,7 @@
                 updateRemote={updatePrice}
                 updateSchema={updatePriceSchema}
                 readItemRemote={readPrice}
+                deleteItemRemote={deletePrices}
                 searchPredicate={(priceItem: any, q: string) => {
                     const qLower = q.toLowerCase();
                     return (
@@ -3543,6 +3571,8 @@
                     initialData: priceFormData = null,
                     onSuccess: priceSuccess,
                     onCancel: priceCancel,
+                    onDelete: priceDelete,
+                    isDeleting: priceDeleting,
                 }: any)}
                     <PriceForm
                         remoteFunction={rfPrice}
@@ -3552,6 +3582,8 @@
                         participantsCount={totalParticipants}
                         onSuccess={priceSuccess}
                         onCancel={priceCancel}
+                        onDelete={priceDelete}
+                        isDeleting={priceDeleting}
                     />
                 {/snippet}
             </EntityManager>

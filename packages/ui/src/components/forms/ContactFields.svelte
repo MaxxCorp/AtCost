@@ -19,9 +19,7 @@
     // @ts-ignore
     import TagManager from "../TagManager.svelte";
     import { Tag as TagIcon } from "@lucide/svelte";
-    import { handleDelete } from "../../hooks/handleDelete.svelte";
     import { translateIssue } from "../../utils.js";
-    import TagForm from "./TagForm.svelte";
 
     interface Props {
         // Bindable state
@@ -476,6 +474,7 @@
                     updateRemote={updateTagRemote}
                     updateSchema={updateTagSchema}
                     readItemRemote={readTagRemote}
+                    deleteItemRemote={deleteTagRemote}
                     {labels}
                     {m}
                 />

@@ -6,6 +6,7 @@
     import { Button } from "../button/index.js";
     import { goto } from "$app/navigation";
     import { translateIssue } from "../../utils.js";
+    import { handleDelete } from "../../hooks/handleDelete.svelte.ts";
     import { useFormValidationFeedback } from "../../hooks/formValidationFeedback.svelte.ts";
     import { Shield, Globe, Plus, Pencil, Trash2, FolderPlus, FolderEdit, Check, X, Loader2 } from "@lucide/svelte";
 
@@ -23,6 +24,10 @@
         onCategoryDeleted = undefined,
         onSuccess = undefined,
         onCancel = undefined,
+        onDelete = undefined,
+        isDeleting = false,
+        deleteRemote = undefined,
+        onDeleted = undefined,
         cancelHref = "/tags",
         labels = {},
         m = undefined,
@@ -40,6 +45,10 @@
         onCategoryDeleted?: (categoryId: string) => void;
         onSuccess?: (result: any) => void;
         onCancel?: () => void;
+        onDelete?: () => Promise<boolean | void> | boolean | void;
+        isDeleting?: boolean;
+        deleteRemote?: (ids: string[]) => Promise<any>;
+        onDeleted?: (id: string) => void;
         cancelHref?: string;
         labels?: any;
         m?: any;
@@ -57,6 +66,31 @@
     ];
 
     const effectiveIsUpdating = $derived(isUpdating || !!initialData?.id || !!initialData?.data?.id);
+    const targetId = $derived(initialData?.id || initialData?.data?.id || "");
+    const canDelete = $derived(effectiveIsUpdating && Boolean(targetId) && Boolean(onDelete || deleteRemote));
+    let deleting = $state(false);
+
+    async function handleDeleteClick() {
+        if (!targetId || deleting || isDeleting) return;
+        deleting = true;
+        try {
+            if (onDelete) {
+                await onDelete();
+            } else if (deleteRemote) {
+                const ok = await handleDelete({
+                    ids: [targetId],
+                    deleteFn: deleteRemote,
+                    itemName: (m?.tag?.() ?? "tag").toLowerCase(),
+                });
+                if (ok) {
+                    if (onDeleted) onDeleted(targetId);
+                    else await goto(cancelHref);
+                }
+            }
+        } finally {
+            deleting = false;
+        }
+    }
     // svelte-ignore state_referenced_locally
     let selectedVisibility = $state(initialData?.data?.visibility || initialData?.visibility || "internal");
     // svelte-ignore state_referenced_locally
@@ -428,25 +462,43 @@
         ></textarea>
     </div>
 
-    <div class="flex justify-end gap-2 mt-6 border-t pt-4">
-        {#if onCancel}
-            <Button variant="outline" type="button" size="sm" onclick={onCancel}>
-                {m?.cancel?.() ?? "Cancel"}
-            </Button>
-        {:else}
-            <Button variant="outline" href={cancelHref} size="sm">
-                {m?.cancel?.() ?? "Cancel"}
-            </Button>
-        {/if}
-        <AsyncButton
-            type="submit"
-            size="sm"
-            loadingLabel={effectiveIsUpdating ? (m?.saving?.() ?? "Saving...") : (m?.creating?.() ?? "Creating...")}
-            loading={(remoteFunction as any).pending}
-            class="bg-indigo-600 hover:bg-indigo-700 text-white"
-        >
-            {effectiveIsUpdating ? (m?.save_changes?.() ?? "Save Changes") : (m?.create_tag?.() ?? "Create Tag")}
-        </AsyncButton>
+    <div class="flex items-center justify-between gap-2 mt-6 border-t pt-4">
+        <div>
+            {#if canDelete}
+                <AsyncButton
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onclick={handleDeleteClick}
+                    loading={isDeleting || deleting}
+                    loadingLabel={m?.deleting?.() ?? "Deleting..."}
+                    class="text-rose-600 hover:bg-rose-50 border-rose-200 hover:border-rose-300"
+                >
+                    <Trash2 class="w-3.5 h-3.5 mr-1" />
+                    {m?.delete?.() ?? "Delete"}
+                </AsyncButton>
+            {/if}
+        </div>
+        <div class="flex items-center gap-2">
+            {#if onCancel}
+                <Button variant="outline" type="button" size="sm" onclick={onCancel}>
+                    {m?.cancel?.() ?? "Cancel"}
+                </Button>
+            {:else}
+                <Button variant="outline" href={cancelHref} size="sm">
+                    {m?.cancel?.() ?? "Cancel"}
+                </Button>
+            {/if}
+            <AsyncButton
+                type="submit"
+                size="sm"
+                loadingLabel={effectiveIsUpdating ? (m?.saving?.() ?? "Saving...") : (m?.creating?.() ?? "Creating...")}
+                loading={(remoteFunction as any).pending}
+                class="bg-indigo-600 hover:bg-indigo-700 text-white"
+            >
+                {effectiveIsUpdating ? (m?.save_changes?.() ?? "Save Changes") : (m?.create_tag?.() ?? "Create Tag")}
+            </AsyncButton>
+        </div>
     </div>
 </form>
 

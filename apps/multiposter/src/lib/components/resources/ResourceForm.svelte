@@ -4,16 +4,19 @@
     import * as m from "#lib/paraglide/messages.js";
     import { toast } from "svelte-sonner";
     import { Button } from "#lib/components/ui/button/index.js";
-    import { goto } from "$app/navigation";
+    import { goto, refreshAll } from "$app/navigation";
     import type { createResource } from "../../../routes/resources/new/create.remote";
     import type { updateResource } from "../../../routes/resources/[id]/update.remote";
+    import { deleteResource } from "../../../routes/resources/[id]/delete.remote";
     import type { AllocationCalendar } from "#lib/validations/resources.js";
     import ContactForm from "#lib/components/contacts/ContactForm.svelte";
-    import { EntityManager, LocationForm, translateIssue, matchContactSearch, getLastListUrl, useFormValidationFeedback } from "@ac/ui";
+    import { EntityManager, LocationForm, handleDelete, translateIssue, matchContactSearch, getLastListUrl, useFormValidationFeedback } from "@ac/ui";
     import { listLocations } from "../../../routes/locations/list.remote";
     import { readLocation } from "../../../routes/locations/[id]/read.remote";
+    import { deleteLocation } from "../../../routes/locations/[id]/delete.remote";
     import { listContacts } from "../../../routes/contacts/list.remote";
     import { readContact } from "../../../routes/contacts/[id]/read.remote";
+    import { deleteContact } from "../../../routes/contacts/[id]/delete.remote";
     import {
         fetchEntityContacts,
         addAssociation,
@@ -29,7 +32,7 @@
         type Location,
         type Contact,
     } from "@ac/validations";
-    import { User, MapPin, RefreshCw } from "@lucide/svelte";
+    import { User, MapPin, RefreshCw, Trash2 } from "@lucide/svelte";
 
     import {
         addLocationAssociation,
@@ -50,6 +53,9 @@
         allResources = [],
         onSuccess,
         onCancel,
+        onDelete = undefined,
+        isDeleting = false,
+        onDeleted = undefined,
     }: {
         remoteFunction: any;
         validationSchema: any;
@@ -59,7 +65,39 @@
         allResources: any[];
         onSuccess?: (result: any) => void;
         onCancel?: () => void;
+        onDelete?: () => Promise<boolean | void> | boolean | void;
+        isDeleting?: boolean;
+        onDeleted?: (id: string) => void;
     } = $props();
+
+    const targetId = $derived(initialData?.id ?? "");
+    const canDelete = $derived(isUpdating && Boolean(targetId));
+    let deleting = $state(false);
+
+    async function handleDeleteClick() {
+        if (!targetId || deleting || isDeleting) return;
+        deleting = true;
+        try {
+            if (onDelete) {
+                await onDelete();
+            } else {
+                const ok = await handleDelete({
+                    ids: [targetId],
+                    deleteFn: deleteResource,
+                    itemName: ((m as any).resource?.() || "resource").toLowerCase(),
+                });
+                if (ok) {
+                    if (onDeleted) onDeleted(targetId);
+                    else {
+                        await refreshAll();
+                        await goto(getLastListUrl("resources", "/resources"));
+                    }
+                }
+            }
+        } finally {
+            deleting = false;
+        }
+    }
 
     // svelte-ignore state_referenced_locally
     const rf = (remoteFunction as any).preflight(validationSchema);
@@ -285,6 +323,7 @@
                 updateRemote={updateLocation}
                 updateSchema={updateLocationSchema}
                 readItemRemote={readLocation}
+                deleteItemRemote={deleteLocation}
                 searchPredicate={(l: any, q: string) => {
                     return l.name.toLowerCase().includes(q.toLowerCase()) || 
                            (l.roomId?.toLowerCase().includes(q.toLowerCase()) ?? false);
@@ -315,6 +354,8 @@
                     initialData: formData,
                     onSuccess,
                     onCancel,
+                    onDelete: onDeleteItem,
+                    isDeleting: isDeletingItem,
                     id,
                 }: any)}
                     <LocationForm
@@ -323,6 +364,8 @@
                         initialData={formData}
                         {onSuccess}
                         {onCancel}
+                        onDelete={onDeleteItem}
+                        isDeleting={isDeletingItem}
                         isUpdating={!!id}
                         labels={{
                             name: m.location_name(),
@@ -589,6 +632,7 @@
                 updateRemote={updateContact}
                 updateSchema={updateContactSchema}
                 readItemRemote={readContact}
+                deleteItemRemote={deleteContact}
                 searchPredicate={matchContactSearch}
                 loadingLabel={m.loading_item({ item: m.feature_contacts_title() })}
                 noItemsLabel={m.no_items_associated_label({ item: m.feature_contacts_title() })}
@@ -619,6 +663,8 @@
                     initialData: formData,
                     onSuccess,
                     onCancel,
+                    onDelete: onDeleteItem,
+                    isDeleting: isDeletingItem,
                     id,
                 }: any)}
                     <ContactForm
@@ -627,6 +673,8 @@
                         initialData={formData}
                         {onSuccess}
                         {onCancel}
+                        onDelete={onDeleteItem}
+                        isDeleting={isDeletingItem}
                         contactId={id}
                     />
                 {/snippet}
@@ -642,22 +690,38 @@
         class="hidden"
     />
 
-    <div class="flex gap-3 mt-6">
-        <AsyncButton
-            type="submit"
-            loadingLabel={isUpdating ? m.loading() : m.creating()}
-            loading={(rf as any).pending}
-        >
-            {isUpdating ? m.save_changes() : m.create_resource()}
-        </AsyncButton>
-        {#if onCancel}
-            <Button variant="secondary" type="button" onclick={onCancel} size="default">
-                {m.cancel()}
-            </Button>
-        {:else}
-            <Button variant="secondary" href={getLastListUrl("resources", "/resources")} size="default">
-                {m.cancel()}
-            </Button>
-        {/if}
+    <div class="flex items-center justify-between gap-3 mt-6">
+        <div>
+            {#if canDelete}
+                <AsyncButton
+                    type="button"
+                    variant="destructive"
+                    loading={isDeleting || deleting}
+                    loadingLabel={m.deleting()}
+                    onclick={handleDeleteClick}
+                >
+                    <Trash2 size={16} class="mr-1.5" />
+                    {m.delete()}
+                </AsyncButton>
+            {/if}
+        </div>
+        <div class="flex gap-3 ml-auto">
+            <AsyncButton
+                type="submit"
+                loadingLabel={isUpdating ? m.loading() : m.creating()}
+                loading={(rf as any).pending}
+            >
+                {isUpdating ? m.save_changes() : m.create_resource()}
+            </AsyncButton>
+            {#if onCancel}
+                <Button variant="secondary" type="button" onclick={onCancel} size="default">
+                    {m.cancel()}
+                </Button>
+            {:else}
+                <Button variant="secondary" href={getLastListUrl("resources", "/resources")} size="default">
+                    {m.cancel()}
+                </Button>
+            {/if}
+        </div>
     </div>
 </form>

@@ -19,6 +19,7 @@
     import { upsertTalent } from "../../talents/talents.remote";
     import { createTalent } from "../../talents/new/create.remote";
     import { updateTalent } from "../../talents/[id]/update.remote";
+    import { deleteTalent } from "../../talents/[id]/delete.remote";
     import { readTalent } from "../../talents/[id]/read.remote";
     import { getTalentFilterGroups } from "#lib/filters/index.js";
     import { unifiedTalentSchema } from "@ac/validations";
@@ -118,6 +119,12 @@
                                     updateRemote={updateTalent}
                                     updateSchema={unifiedTalentSchema}
                                     readItemRemote={readTalent}
+                                    deleteItemRemote={async (ids: string[]) => {
+                                        for (const tid of ids) {
+                                            await deleteTalent(tid);
+                                        }
+                                        return { success: true };
+                                    }}
                                     searchPredicate={(t: any, q: string) => {
                                         const query = q.toLowerCase();
                                             const name = (
@@ -144,11 +151,13 @@
                                         </div>
                                     {/snippet}
 
-                                    {#snippet renderForm({ remoteFunction, initialData, onSuccess, onCancel, id }: { 
+                                    {#snippet renderForm({ remoteFunction, initialData, onSuccess, onCancel, onDelete, isDeleting, id }: { 
                                         remoteFunction: any;
                                         initialData?: any;
                                         onSuccess: (result: any) => void;
                                         onCancel: () => void;
+                                        onDelete?: () => Promise<boolean>;
+                                        isDeleting?: boolean;
                                         id?: string
                                      })}
                                         <TalentForm
@@ -160,6 +169,8 @@
                                             remoteFunction={remoteFunction}
                                             onSuccess={onSuccess}
                                             onCancel={onCancel}
+                                            onDelete={onDelete}
+                                            isDeleting={isDeleting}
                                         />
                                     {/snippet}
                                 </EntityManager>

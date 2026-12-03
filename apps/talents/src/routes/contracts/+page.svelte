@@ -86,7 +86,7 @@
             </div>
         {/snippet}
 
-        {#snippet renderForm({ remoteFunction, schema, initialData, onSuccess, onCancel, id }: any)}
+        {#snippet renderForm({ remoteFunction, schema, initialData, onSuccess, onCancel, onDelete, isDeleting, id }: any)}
             <ContractForm
                 {remoteFunction}
                 validationSchema={schema}
@@ -94,6 +94,8 @@
                 {initialData}
                 {onSuccess}
                 {onCancel}
+                {onDelete}
+                {isDeleting}
             />
         {/snippet}
     </EntityManager>

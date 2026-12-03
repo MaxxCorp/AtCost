@@ -168,7 +168,7 @@
                         </div>
                     {/snippet}
 
-                    {#snippet renderForm({ remoteFunction, schema, isUpdating, initialData, onSuccess, onCancel, id }: any)}
+                    {#snippet renderForm({ remoteFunction, schema, isUpdating, initialData, onSuccess, onCancel, onDelete, isDeleting, id }: any)}
                         <TagForm
                             {remoteFunction}
                             validationSchema={schema}
@@ -183,6 +183,8 @@
                             onCategoryDeleted={() => { void categoriesQuery.refresh(); }}
                             {onSuccess}
                             {onCancel}
+                            {onDelete}
+                            {isDeleting}
                         />
                     {/snippet}
                 </EntityManager>
@@ -234,7 +236,7 @@
                         </div>
                     {/snippet}
 
-                    {#snippet renderForm({ remoteFunction, schema, isUpdating, initialData, onSuccess, onCancel, id }: any)}
+                    {#snippet renderForm({ remoteFunction, schema, isUpdating, initialData, onSuccess, onCancel, onDelete, isDeleting, id }: any)}
                         <TagCategoryForm
                             {remoteFunction}
                             validationSchema={schema}
@@ -242,6 +244,8 @@
                             {initialData}
                             {onSuccess}
                             {onCancel}
+                            {onDelete}
+                            {isDeleting}
                         />
                     {/snippet}
                 </EntityManager>

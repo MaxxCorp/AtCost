@@ -52,6 +52,7 @@
 	import { listContacts } from "../../../routes/contacts/list.remote";
 	import { createContact } from "../../../routes/contacts/new/create.remote";
 	import { updateContact } from "../../../routes/contacts/[id]/update.remote";
+	import { deleteContact } from "../../../routes/contacts/[id]/delete.remote";
 	import { readContact } from "../../../routes/contacts/[id]/read.remote";
 	import { createContactSchema, updateContactSchema } from "@ac/validations";
 	import { getContactFilterGroups } from "#lib/filters/index.js";
@@ -2431,6 +2432,7 @@
 					updateRemote={updateContact}
 					updateSchema={updateContactSchema}
 					readItemRemote={readContact}
+					deleteItemRemote={deleteContact}
 					searchPredicate={matchContactSearch}
 				>
 					{#snippet renderItemLabel(contact: any)}
@@ -2481,6 +2483,8 @@
 						initialData: formData,
 						onSuccess,
 						onCancel,
+						onDelete,
+						isDeleting,
 						id,
 					}: any)}
 						<ContactForm
@@ -2488,8 +2492,11 @@
 							schema={schema}
 							initialData={formData}
 							isUpdating={!!id}
+							contactId={id}
 							{onSuccess}
 							{onCancel}
+							{onDelete}
+							{isDeleting}
 							{m}
 						/>
 					{/snippet}

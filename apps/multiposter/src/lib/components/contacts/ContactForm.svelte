@@ -20,6 +20,10 @@
         m?: any;
         onSuccess?: (result: any) => void;
         onCancel?: () => void;
+        onDelete?: () => Promise<boolean | void> | boolean | void;
+        isDeleting?: boolean;
+        deleteRemote?: (ids: string[]) => Promise<any>;
+        onDeleted?: (id: string) => void;
         cancelHref?: string;
         contactId?: string;
         loading?: boolean;
@@ -41,6 +45,10 @@
         schema,
         onSuccess,
         onCancel,
+        onDelete = undefined,
+        isDeleting = false,
+        deleteRemote = undefined,
+        onDeleted = undefined,
         cancelHref = "/contacts",
         contactId,
         loading = false,
@@ -67,6 +75,10 @@
     {schema}
     {onSuccess}
     {onCancel}
+    {onDelete}
+    {isDeleting}
+    {deleteRemote}
+    {onDeleted}
     {cancelHref}
     {contactId}
     {loading}

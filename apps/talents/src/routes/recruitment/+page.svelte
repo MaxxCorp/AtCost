@@ -15,8 +15,10 @@
 	import { listLocations } from "../locations/list.remote";
 	import { createLocation } from "../locations/new/create.remote";
 	import { updateLocation } from "../locations/[id]/update.remote";
+	import { deleteLocation } from "../locations/[id]/delete.remote";
 	import { readLocation } from "../locations/[id]/read.remote";
 	import { listContacts } from "../contacts/list.remote";
+	import { deleteContact } from "../contacts/[id]/delete.remote";
 	import {
 		jobPostingSchema,
 		sendApplicantInvitationSchema,
@@ -1096,6 +1098,7 @@
 									updateRemote={updateLocation}
 									updateSchema={updateLocationSchema}
 									readItemRemote={readLocation}
+									deleteItemRemote={deleteLocation}
 									searchPredicate={(item: any, term: string) =>
 										item.name.toLowerCase().includes(term.toLowerCase())}
 								>
@@ -1111,6 +1114,8 @@
 										initialData: formData,
 										onSuccess: os,
 										onCancel: oc,
+										onDelete: od,
+										isDeleting: idel,
 										id: lid,
 									}: any)}
 										<LocationForm
@@ -1119,6 +1124,8 @@
 											initialData={formData}
 											onSuccess={os}
 											onCancel={oc}
+											onDelete={od}
+											isDeleting={idel}
 											isUpdating={!!lid}
 										/>
 									{/snippet}
@@ -1137,6 +1144,7 @@
 									filters={getContactFilterGroups(m)}
 									initialItems={jobSelectedContacts}
 									listItemsRemote={listContacts}
+									deleteItemRemote={deleteContact}
 									onchange={(ids: string[], items: any[]) => {
 										jobContactIds = ids;
 										jobSelectedContacts = items || [];

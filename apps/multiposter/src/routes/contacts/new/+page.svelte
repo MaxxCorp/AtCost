@@ -13,6 +13,7 @@
     import { listLocations } from "../../locations/list.remote";
     import { createLocation } from "../../locations/new/create.remote";
     import { updateLocation } from "../../locations/[id]/update.remote";
+    import { deleteLocation } from "../../locations/[id]/delete.remote";
     import { readLocation } from "../../locations/[id]/read.remote";
     import {
         createLocationSchema,
@@ -86,6 +87,7 @@
                             updateRemote={updateLocation}
                             updateSchema={updateLocationSchema}
                             readItemRemote={readLocation}
+                            deleteItemRemote={deleteLocation}
                                     searchPredicate={(l: any, q: string) => {
                                         return (
                                             l.name
@@ -122,7 +124,7 @@
                                     ? `(${location.roomId})`
                                     : ""}
                             {/snippet}
-                            {#snippet renderForm({ remoteFunction: rf, schema, id, initialData: formData, onSuccess, onCancel }: any)}
+                            {#snippet renderForm({ remoteFunction: rf, schema, id, initialData: formData, onSuccess, onCancel, onDelete, isDeleting }: any)}
                                 <LocationForm
                                     remoteFunction={rf}
                                     validationSchema={schema}
@@ -130,6 +132,8 @@
                                     initialData={formData}
                                     {onSuccess}
                                     {onCancel}
+                                    {onDelete}
+                                    {isDeleting}
                                     labels={{
                                         name: m.location_name(),
                                         street: m.street(),

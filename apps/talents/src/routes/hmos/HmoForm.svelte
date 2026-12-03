@@ -1,9 +1,11 @@
 <script lang="ts">
-    import { AsyncButton, useFormValidationFeedback } from "@ac/ui";
+    import { AsyncButton, handleDelete, useFormValidationFeedback } from "@ac/ui";
     import { Button } from "@ac/ui/components/button";
+    import { goto } from "$app/navigation";
     import { toast } from "svelte-sonner";
     import { untrack } from "svelte";
-    import { HeartPulse, ShieldAlert, PiggyBank, Building2, Globe, FileText, Sparkles, Check } from "@lucide/svelte";
+    import { HeartPulse, ShieldAlert, PiggyBank, Building2, Globe, FileText, Sparkles, Check, Trash2 } from "@lucide/svelte";
+    import { deleteHmo } from "./hmos.remote";
 
     let {
         remoteFunction,
@@ -12,10 +14,38 @@
         initialData = null,
         onSuccess = undefined,
         onCancel = undefined,
+        onDelete = undefined,
+        isDeleting = false,
+        onDeleted = undefined,
         cancelHref = "/hmos",
     }: any = $props();
 
     const rf = $derived((typeof remoteFunction === "function" ? remoteFunction() : remoteFunction) as any);
+    const targetId = $derived(initialData?.id ?? "");
+    const canDelete = $derived(isUpdating && Boolean(targetId));
+    let deleting = $state(false);
+
+    async function handleDeleteClick() {
+        if (!targetId || deleting || isDeleting) return;
+        deleting = true;
+        try {
+            if (onDelete) {
+                await onDelete();
+            } else {
+                const ok = await handleDelete({
+                    ids: [targetId],
+                    deleteFn: deleteHmo,
+                    itemName: "provider",
+                });
+                if (ok) {
+                    if (onDeleted) onDeleted(targetId);
+                    else await goto(cancelHref);
+                }
+            }
+        } finally {
+            deleting = false;
+        }
+    }
 
     let category = $state<string>("health");
     $effect(() => {
@@ -527,26 +557,42 @@
     </div>
 
     <!-- Action Buttons -->
-    <div class="flex items-center justify-end gap-3 pt-2">
-        {#if onCancel}
-            <Button type="button" variant="outline" onclick={onCancel}>
-                Abbrechen
-            </Button>
-        {:else}
-            <a href={cancelHref}>
-                <Button type="button" variant="outline">
+    <div class="flex items-center justify-between gap-3 pt-2">
+        <div>
+            {#if canDelete}
+                <AsyncButton
+                    type="button"
+                    variant="destructive"
+                    loading={isDeleting || deleting}
+                    loadingLabel="Wird gelöscht..."
+                    onclick={handleDeleteClick}
+                >
+                    <Trash2 class="w-4 h-4 mr-1.5" />
+                    Löschen
+                </AsyncButton>
+            {/if}
+        </div>
+        <div class="flex items-center justify-end gap-3 ml-auto">
+            {#if onCancel}
+                <Button type="button" variant="outline" onclick={onCancel}>
                     Abbrechen
                 </Button>
-            </a>
-        {/if}
+            {:else}
+                <a href={cancelHref}>
+                    <Button type="button" variant="outline">
+                        Abbrechen
+                    </Button>
+                </a>
+            {/if}
 
-        <AsyncButton
-            type="submit"
-            loading={rf.pending}
-            loadingLabel={isUpdating ? "Wird gespeichert..." : "Wird angelegt..."}
-            class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-6 py-2.5 rounded-xl shadow-md text-sm cursor-pointer"
-        >
-            {isUpdating ? "Änderungen speichern" : "Träger anlegen"}
-        </AsyncButton>
+            <AsyncButton
+                type="submit"
+                loading={rf.pending}
+                loadingLabel={isUpdating ? "Wird gespeichert..." : "Wird angelegt..."}
+                class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-6 py-2.5 rounded-xl shadow-md text-sm cursor-pointer"
+            >
+                {isUpdating ? "Änderungen speichern" : "Träger anlegen"}
+            </AsyncButton>
+        </div>
     </div>
 </form>

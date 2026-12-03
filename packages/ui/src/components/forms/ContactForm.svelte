@@ -10,6 +10,8 @@
     import AsyncButton from "../AsyncButton.svelte";
     // @ts-ignore
     import ContactFields from "./ContactFields.svelte";
+    import { Trash2 } from "@lucide/svelte";
+    import { handleDelete } from "../../hooks/handleDelete.svelte.ts";
     import { useFormValidationFeedback } from "../../hooks/formValidationFeedback.svelte.ts";
 
     export interface Props {
@@ -19,6 +21,10 @@
 
         onSuccess?: (result: any) => void;
         onCancel?: () => void;
+        onDelete?: () => Promise<boolean | void> | boolean | void;
+        isDeleting?: boolean;
+        deleteRemote?: (ids: string[]) => Promise<any>;
+        onDeleted?: (id: string) => void;
         cancelHref?: string;
         contactId?: string;
         isUpdating?: boolean;
@@ -99,6 +105,10 @@
         schema,
         onSuccess,
         onCancel,
+        onDelete = undefined,
+        isDeleting = false,
+        deleteRemote = undefined,
+        onDeleted = undefined,
         cancelHref = "/contacts",
         contactId,
         isUpdating = false,
@@ -136,6 +146,32 @@
     const feedback = useFormValidationFeedback(() => remoteFunction, {
         message: () => i18n.pleaseFixValidation,
     });
+
+    const targetId = $derived(contactId || initialData?.id || initialData?.contact?.id || "");
+    const canDelete = $derived((isUpdating || Boolean(contactId)) && Boolean(targetId) && Boolean(onDelete || deleteRemote));
+    let deleting = $state(false);
+
+    async function handleDeleteClick() {
+        if (!targetId || deleting || isDeleting) return;
+        deleting = true;
+        try {
+            if (onDelete) {
+                await onDelete();
+            } else if (deleteRemote) {
+                const ok = await handleDelete({
+                    ids: [targetId],
+                    deleteFn: deleteRemote,
+                    itemName: (m?.contact?.() ?? "contact").toLowerCase(),
+                });
+                if (ok) {
+                    if (onDeleted) onDeleted(targetId);
+                    else await goto(effectiveCancelHref);
+                }
+            }
+        } finally {
+            deleting = false;
+        }
+    }
 
     const d = (val: any, def: any) =>
         val === undefined || val === null ? def : val;
@@ -468,22 +504,38 @@
         </div>
     {/if}
 
-    <div class="flex justify-end gap-3 pt-6 border-t">
-        {#if onCancel}
-            <Button variant="secondary" type="button" onclick={onCancel}
-                >{i18n.cancel}</Button
+    <div class="flex items-center justify-between gap-3 pt-6 border-t">
+        <div>
+            {#if canDelete}
+                <AsyncButton
+                    type="button"
+                    variant="destructive"
+                    loading={isDeleting || deleting}
+                    loadingLabel={m?.deleting?.() ?? "Deleting..."}
+                    onclick={handleDeleteClick}
+                >
+                    <Trash2 class="w-4 h-4 mr-1.5" />
+                    {m?.delete?.() ?? "Delete"}
+                </AsyncButton>
+            {/if}
+        </div>
+        <div class="flex justify-end gap-3 ml-auto">
+            {#if onCancel}
+                <Button variant="secondary" type="button" onclick={onCancel}
+                    >{i18n.cancel}</Button
+                >
+            {:else}
+                <Button href={effectiveCancelHref} variant="secondary" type="button"
+                    >{i18n.cancel}</Button
+                >
+            {/if}
+            <AsyncButton
+                type="submit"
+                loading={(remoteFunction && remoteFunction.pending) || loading}
+                loadingLabel={i18n.saving}
             >
-        {:else}
-            <Button href={effectiveCancelHref} variant="secondary" type="button"
-                >{i18n.cancel}</Button
-            >
-        {/if}
-        <AsyncButton
-            type="submit"
-            loading={(remoteFunction && remoteFunction.pending) || loading}
-            loadingLabel={i18n.saving}
-        >
-            {i18n.saveContact}
-        </AsyncButton>
+                {i18n.saveContact}
+            </AsyncButton>
+        </div>
     </div>
 </form>

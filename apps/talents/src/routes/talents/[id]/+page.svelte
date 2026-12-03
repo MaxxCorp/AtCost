@@ -21,6 +21,7 @@
     import { readTag } from '../../tags/[id]/read.remote.js';
     import { createTag } from '../../tags/new/create.remote.js';
     import { updateTag } from '../../tags/[id]/update.remote.js';
+    import { deleteTag } from '../../tags/[id]/delete.remote.js';
     import {
         listTagCategories,
         createTagCategoryCommand,
@@ -446,7 +447,7 @@
                                     </div>
                                 {/snippet}
 
-                                {#snippet renderForm({ remoteFunction, schema, initialData, onSuccess, onCancel, id }: any)}
+                                {#snippet renderForm({ remoteFunction, schema, initialData, onSuccess, onCancel, onDelete, isDeleting, id }: any)}
                                     <ContractForm
                                         {remoteFunction}
                                         validationSchema={schema}
@@ -457,6 +458,8 @@
                                             onSuccess(result);
                                         }}
                                         {onCancel}
+                                        {onDelete}
+                                        {isDeleting}
                                     />
                                 {/snippet}
                             </EntityManager>
@@ -493,6 +496,7 @@
                                 updateRemote={updateTag}
                                 updateSchema={updateTagSchema}
                                 readItemRemote={readTag}
+                                deleteItemRemote={deleteTag}
                                 categories={availableTagCategories}
                                 categoriesRemote={listTagCategories}
                                 createCategoryRemote={createTagCategoryCommand}

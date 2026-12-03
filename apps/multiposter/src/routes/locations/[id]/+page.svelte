@@ -13,6 +13,7 @@
     import { fetchEntityContacts, addAssociation, removeAssociation } from "../../contacts/associate.remote";
     import { createContact } from "../../contacts/new/create.remote";
     import { updateContact } from "../../contacts/[id]/update.remote";
+    import { deleteContact } from "../../contacts/[id]/delete.remote";
     import { readContact } from "../../contacts/[id]/read.remote";
     import { createContactSchema, updateContactSchema, updateLocationSchema } from "@ac/validations";
     import EventContactRoleSelector from "#lib/components/events/EventContactRoleSelector.svelte";
@@ -39,13 +40,19 @@
     initialData,
     onSuccess,
     onCancel,
+    onDelete,
+    isDeleting,
+    id,
 }: any)}
     <ContactForm
         {remoteFunction}
         {schema}
         {initialData}
+        contactId={id}
         {onSuccess}
         {onCancel}
+        {onDelete}
+        {isDeleting}
     />
 {/snippet}
 
@@ -81,6 +88,7 @@
                 updateRemote={updateContact}
                 updateSchema={updateContactSchema}
                 readItemRemote={readContact}
+                deleteItemRemote={deleteContact}
                 renderItemLabel={contactLabel}
                 searchPredicate={matchContactSearch}
                 renderForm={contactForm}

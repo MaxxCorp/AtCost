@@ -6,7 +6,6 @@
     // @ts-ignore
     import TagForm from "./forms/TagForm.svelte";
     import { Tag as TagIcon, Globe, Lock, FolderTree } from "@lucide/svelte";
-    import { handleDelete } from "../hooks/handleDelete.svelte.js";
 
     interface TagItem {
         id: string;
@@ -211,9 +210,9 @@
         {/if}
     {/snippet}
 
-    {#snippet renderForm({ remoteFunction, schema, isUpdating, initialData, onSuccess, onCancel, id }: any)}
+    {#snippet renderForm({ remoteFunction, schema, isUpdating, initialData, onSuccess, onCancel, onDelete, isDeleting, id }: any)}
         {#if customRenderForm}
-            {@render customRenderForm({ remoteFunction, schema, isUpdating, initialData, onSuccess, onCancel, id })}
+            {@render customRenderForm({ remoteFunction, schema, isUpdating, initialData, onSuccess, onCancel, onDelete, isDeleting, id })}
         {:else}
             <TagForm
                 {remoteFunction}
@@ -229,6 +228,8 @@
                 {onCategoryDeleted}
                 {onSuccess}
                 {onCancel}
+                {onDelete}
+                {isDeleting}
                 {m}
             />
         {/if}

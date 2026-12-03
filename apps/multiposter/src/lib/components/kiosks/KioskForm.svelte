@@ -9,19 +9,21 @@
     import * as m from "#lib/paraglide/messages.js";
     import Button from "#lib/components/ui/button/button.svelte";
     import AsyncButton from "#lib/components/ui/AsyncButton.svelte";
-    import { EntityManager, LocationForm, translateIssue, getLastListUrl, useFormValidationFeedback } from "@ac/ui";
+    import { EntityManager, LocationForm, handleDelete, translateIssue, getLastListUrl, useFormValidationFeedback } from "@ac/ui";
     import { createLocation } from "../../../routes/locations/new/create.remote";
     import { updateLocation } from "../../../routes/locations/[id]/update.remote";
+    import { deleteLocation } from "../../../routes/locations/[id]/delete.remote";
+    import { deleteKiosk } from "../../../routes/kiosks/[id]/delete.remote";
     import {
         createLocationSchema,
         updateLocationSchema,
     } from "@ac/validations";
     import { readLocation } from "../../../routes/locations/[id]/read.remote";
-    import { MapPin, Lock } from "@lucide/svelte";
+    import { MapPin, Lock, Trash2 } from "@lucide/svelte";
     import { getLocationFilterGroups } from "#lib/filters/index.js";
     import { onMount, untrack } from "svelte";
     import { toast } from "svelte-sonner";
-    import { goto } from "$app/navigation";
+    import { goto, refreshAll } from "$app/navigation";
     import { resolve } from "$app/paths";
     import {
         formatForInput,
@@ -45,6 +47,27 @@
      } = $props();
 
     const type = "kiosk";
+    const targetId = $derived(initialData?.id ?? "");
+    const canDelete = $derived(isUpdating && Boolean(targetId));
+    let deleting = $state(false);
+
+    async function handleDeleteClick() {
+        if (!targetId || deleting) return;
+        deleting = true;
+        try {
+            const ok = await handleDelete({
+                ids: [targetId],
+                deleteFn: deleteKiosk,
+                itemName: ((m as any).kiosk?.() || "kiosk").toLowerCase(),
+            });
+            if (ok) {
+                await refreshAll();
+                await goto(getLastListUrl("kiosks", "/kiosks"));
+            }
+        } finally {
+            deleting = false;
+        }
+    }
 
     const locationsQuery = listLocations({ limit: 1000 });
     const tagsQuery = listTags({ limit: 1000 });
@@ -290,6 +313,7 @@
                         updateRemote={updateLocation}
                         updateSchema={updateLocationSchema}
                         readItemRemote={readLocation}
+                        deleteItemRemote={deleteLocation}
                         searchPredicate={(l: Location, q: string) => {
                             return l.name.toLowerCase().includes(q.toLowerCase()) || (l.roomId?.toLowerCase().includes(q.toLowerCase()) ?? false);
                         }}
@@ -347,6 +371,8 @@
                             initialData: formData,
                             onSuccess,
                             onCancel,
+                            onDelete,
+                            isDeleting,
                         }: any)}
                             <LocationForm
                                 remoteFunction={rf}
@@ -355,6 +381,8 @@
                                 initialData={formData}
                                 onSuccess={onSuccess}
                                 onCancel={onCancel}
+                                onDelete={onDelete}
+                                isDeleting={isDeleting}
                                 labels={{
                                     name: m.location_name(),
                                     street: m.street(),
@@ -943,13 +971,29 @@
             </div>
         </details>
 
-        <div class="pt-4 flex justify-end gap-3">
-            <Button href={getLastListUrl("kiosks", "/kiosks")} variant="outline" type="button"
-                >{m.cancel()}</Button
-            >
-            <AsyncButton type="submit" loading={rf.pending}>
-                {isUpdating ? m.save_changes() : m.create_kiosk()}
-            </AsyncButton>
+        <div class="pt-4 flex items-center justify-between gap-3">
+            <div>
+                {#if canDelete}
+                    <AsyncButton
+                        type="button"
+                        variant="destructive"
+                        loading={deleting}
+                        loadingLabel={m.deleting()}
+                        onclick={handleDeleteClick}
+                    >
+                        <Trash2 size={16} class="mr-1.5" />
+                        {m.delete()}
+                    </AsyncButton>
+                {/if}
+            </div>
+            <div class="flex justify-end gap-3 ml-auto">
+                <Button href={getLastListUrl("kiosks", "/kiosks")} variant="outline" type="button"
+                    >{m.cancel()}</Button
+                >
+                <AsyncButton type="submit" loading={rf.pending}>
+                    {isUpdating ? m.save_changes() : m.create_kiosk()}
+                </AsyncButton>
+            </div>
         </div>
     </form>
 </div>

@@ -15,7 +15,9 @@
 		EntityManager,
 		LocationForm,
 		useFormValidationFeedback,
-		Button
+		Button,
+		AsyncButton,
+		handleDelete
 	} from '@ac/ui';
 	import { toast } from 'svelte-sonner';
 	import * as m from '#lib/paraglide/messages.js';
@@ -23,6 +25,7 @@
 	import { listTags } from '../../../routes/tags/list.remote.js';
 	import { createTag } from '../../../routes/tags/new/create.remote.js';
 	import { updateTag } from '../../../routes/tags/[id]/update.remote.js';
+	import { deleteTag } from '../../../routes/tags/[id]/delete.remote.js';
 	import { readTag } from '../../../routes/tags/[id]/read.remote.js';
 	import {
 		listTagCategories,
@@ -33,7 +36,9 @@
 	import { listLocations } from '../../../routes/locations/list.remote.js';
 	import { createLocation } from '../../../routes/locations/new/create.remote.js';
 	import { updateLocation } from '../../../routes/locations/[id]/update.remote.js';
+	import { deleteLocation } from '../../../routes/locations/[id]/delete.remote.js';
 	import { readLocation } from '../../../routes/locations/[id]/read.remote.js';
+	import { deleteGoalCampaigns } from '../../../routes/goals/delete.remote.js';
 	import {
 		fetchEntityLocations,
 		addLocationAssociation,
@@ -224,6 +229,24 @@
 	let isShowcasedState = $state<boolean>(initialData?.isShowcased ?? false);
 	let submitActionState = $state<'draft' | 'publish'>('publish');
 	let isSubmitting = $state(false);
+	let isDeletingCampaign = $state(false);
+
+	async function handleDeleteCampaign() {
+		if (!initialData?.id || isDeletingCampaign) return;
+		isDeletingCampaign = true;
+		try {
+			const ok = await handleDelete({
+				ids: [initialData.id],
+				deleteFn: async (ids: string[]) => deleteGoalCampaigns({ ids }),
+				itemName: 'campaign'
+			});
+			if (ok) {
+				await goto('/goals');
+			}
+		} finally {
+			isDeletingCampaign = false;
+		}
+	}
 
 	const tagCategoriesQuery = $derived(listTagCategories({ limit: 100 }));
 	const availableTagCategories = $derived(tagCategoriesQuery.current?.data ?? []);
@@ -279,6 +302,7 @@
 						updateRemote={isOperator ? updateTag : undefined}
 						updateSchema={updateTagSchema}
 						readItemRemote={isOperator ? readTag : undefined}
+						deleteItemRemote={isOperator ? deleteTag : undefined}
 						categories={availableTagCategories}
 						categoriesRemote={listTagCategories}
 						createCategoryRemote={isOperator ? createTagCategoryCommand : undefined}
@@ -335,6 +359,7 @@
 						updateRemote={isOperator ? updateLocation : undefined}
 						updateSchema={updateLocationSchema}
 						readItemRemote={isOperator ? readLocation : undefined}
+						deleteItemRemote={isOperator ? deleteLocation : undefined}
 						searchPredicate={(l: Location, q: string) =>
 							l.name.toLowerCase().includes(q.toLowerCase()) ||
 							(l.city?.toLowerCase().includes(q.toLowerCase()) ?? false)}
@@ -350,7 +375,9 @@
 							id: locId,
 							initialData: locFormData = null,
 							onSuccess: locSuccess,
-							onCancel: locCancel
+							onCancel: locCancel,
+							onDelete: locDelete,
+							isDeleting: locDeleting
 						}: any)}
 							<LocationForm
 								remoteFunction={rfLoc}
@@ -359,6 +386,8 @@
 								initialData={locFormData}
 								onSuccess={locSuccess}
 								onCancel={locCancel}
+								onDelete={locDelete}
+								isDeleting={locDeleting}
 							/>
 						{/snippet}
 					</EntityManager>
@@ -907,39 +936,55 @@
 				</div>
 			{/if}
 
-			<div class="flex flex-wrap items-center justify-end gap-3 pt-2">
-				<a
-					href={initialData?.id ? `/goals/${initialData.id}` : '/goals'}
-					class="rounded-xl border border-gray-300 bg-white px-5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50"
-				>
-					Cancel
-				</a>
-
-				<button
-					type="submit"
-					disabled={isSubmitting}
-					onclick={() => (submitActionState = 'draft')}
-					class="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-gray-300 bg-white px-5 py-2.5 text-sm font-bold text-gray-800 hover:bg-gray-50 disabled:opacity-50"
-				>
-					<Save class="w-4 h-4" />
-					Save as Draft
-				</button>
-
-				<button
-					type="submit"
-					disabled={isSubmitting}
-					onclick={() => (submitActionState = 'publish')}
-					class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-6 py-2.5 text-sm font-extrabold text-white shadow-sm hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50"
-				>
-					<Send class="w-4 h-4" />
-					{#if isUpdating}
-						Save & Update Campaign
-					{:else if isOperator}
-						Publish Campaign Immediately
-					{:else}
-						Submit for Operator Approval
+			<div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+				<div>
+					{#if isUpdating && initialData?.id}
+						<AsyncButton
+							type="button"
+							variant="destructive"
+							loading={isDeletingCampaign}
+							loadingLabel="Deleting..."
+							onclick={handleDeleteCampaign}
+						>
+							<Trash2 class="w-4 h-4 mr-1.5" />
+							Delete Campaign
+						</AsyncButton>
 					{/if}
-				</button>
+				</div>
+				<div class="flex flex-wrap items-center justify-end gap-3 ml-auto">
+					<a
+						href={initialData?.id ? `/goals/${initialData.id}` : '/goals'}
+						class="rounded-xl border border-gray-300 bg-white px-5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+					>
+						Cancel
+					</a>
+
+					<button
+						type="submit"
+						disabled={isSubmitting}
+						onclick={() => (submitActionState = 'draft')}
+						class="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-gray-300 bg-white px-5 py-2.5 text-sm font-bold text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+					>
+						<Save class="w-4 h-4" />
+						Save as Draft
+					</button>
+
+					<button
+						type="submit"
+						disabled={isSubmitting}
+						onclick={() => (submitActionState = 'publish')}
+						class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-6 py-2.5 text-sm font-extrabold text-white shadow-sm hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50"
+					>
+						<Send class="w-4 h-4" />
+						{#if isUpdating}
+							Save & Update Campaign
+						{:else if isOperator}
+							Publish Campaign Immediately
+						{:else}
+							Submit for Operator Approval
+						{/if}
+					</button>
+				</div>
 			</div>
 		</div>
 	</form>

@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import * as m from "#lib/paraglide/messages.js";
-    import { EntityManager, Button, AsyncButton, translateIssue, getLastListUrl, useFormValidationFeedback } from "@ac/ui";
+    import { EntityManager, Button, AsyncButton, handleDelete, translateIssue, getLastListUrl, useFormValidationFeedback } from "@ac/ui";
     import {
         MapPin,
         Users,
@@ -9,7 +9,9 @@
         Clock,
         ChevronRight,
         Check,
+        Trash2,
     } from "@lucide/svelte";
+    import { deleteShiftplans } from "../../../routes/shiftplans/[id]/delete.remote";
     import { listLocations } from "../../../routes/locations/list.remote";
     import { listTalents } from "../../../routes/talents/list.remote";
     import {
@@ -27,9 +29,37 @@
         validationSchema,
         isUpdating = false,
         initialData = null,
+        onDelete = undefined,
+        isDeleting = false,
+        onDeleted = undefined,
     }: any = $props();
 
     const rf = $derived(remoteFunction as any);
+    const targetId = $derived(initialData?.id ?? "");
+    const canDelete = $derived(isUpdating && Boolean(targetId));
+    let deleting = $state(false);
+
+    async function handleDeleteClick() {
+        if (!targetId || deleting || isDeleting) return;
+        deleting = true;
+        try {
+            if (onDelete) {
+                await onDelete();
+            } else {
+                const ok = await handleDelete({
+                    ids: [targetId],
+                    deleteFn: deleteShiftplans,
+                    itemName: "shiftplan template",
+                });
+                if (ok) {
+                    if (onDeleted) onDeleted(targetId);
+                    else await goto(getLastListUrl("shiftplans", "/shiftplans"));
+                }
+            }
+        } finally {
+            deleting = false;
+        }
+    }
     const feedback = useFormValidationFeedback(() => rf, {
         message: () => "Bitte korrigieren Sie die Formularfehler",
     });
@@ -293,18 +323,34 @@
             </div>
         {/if}
 
-        <div class="pt-6 border-t border-gray-100 flex justify-end gap-3">
-            <Button variant="outline" onclick={() => goto(getLastListUrl("shiftplans", "/shiftplans"))}
-                >Cancel</Button
-            >
-            <AsyncButton
-                type="submit"
-                loading={rf.pending}
-                loadingLabel={isUpdating ? "Wird gespeichert..." : "Wird angelegt..."}
-                class="bg-purple-600 hover:bg-purple-700 text-white min-w-[140px]"
-            >
-                {isUpdating ? "Update Changes" : "Create Template"}
-            </AsyncButton>
+        <div class="pt-6 border-t border-gray-100 flex items-center justify-between gap-3">
+            <div>
+                {#if canDelete}
+                    <AsyncButton
+                        type="button"
+                        variant="destructive"
+                        loading={isDeleting || deleting}
+                        loadingLabel="Deleting..."
+                        onclick={handleDeleteClick}
+                    >
+                        <Trash2 size={16} class="mr-1.5" />
+                        Delete
+                    </AsyncButton>
+                {/if}
+            </div>
+            <div class="flex justify-end gap-3 ml-auto">
+                <Button variant="outline" onclick={() => goto(getLastListUrl("shiftplans", "/shiftplans"))}
+                    >Cancel</Button
+                >
+                <AsyncButton
+                    type="submit"
+                    loading={rf.pending}
+                    loadingLabel={isUpdating ? "Wird gespeichert..." : "Wird angelegt..."}
+                    class="bg-purple-600 hover:bg-purple-700 text-white min-w-[140px]"
+                >
+                    {isUpdating ? "Update Changes" : "Create Template"}
+                </AsyncButton>
+            </div>
         </div>
     </form>
 </div>

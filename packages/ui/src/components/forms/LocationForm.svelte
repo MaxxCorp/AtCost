@@ -6,6 +6,7 @@
     import { goto } from "$app/navigation";
     import type { Snippet } from "svelte";
     import { translateIssue } from "../../utils.js";
+    import { handleDelete } from "../../hooks/handleDelete.svelte.ts";
     import { useFormValidationFeedback } from "../../hooks/formValidationFeedback.svelte.ts";
     import {
         Clock,
@@ -23,6 +24,10 @@
         initialData = null,
         onSuccess = undefined,
         onCancel = undefined,
+        onDelete = undefined,
+        isDeleting = false,
+        deleteRemote = undefined,
+        onDeleted = undefined,
         cancelHref = "/locations",
         children,
         heroImageSlot,
@@ -35,6 +40,10 @@
         initialData?: any;
         onSuccess?: (result: any) => void;
         onCancel?: () => void;
+        onDelete?: () => Promise<boolean | void> | boolean | void;
+        isDeleting?: boolean;
+        deleteRemote?: (ids: string[]) => Promise<any>;
+        onDeleted?: (id: string) => void;
         cancelHref?: string;
         children?: Snippet<[]>;
         heroImageSlot?: Snippet<[]>;
@@ -171,6 +180,32 @@
     const feedback = useFormValidationFeedback(() => rf, {
         message: () => i18n.pleaseFixValidation,
     });
+
+    const targetId = $derived(initialData?.id ?? "");
+    const canDelete = $derived(isUpdating && Boolean(targetId) && Boolean(onDelete || deleteRemote));
+    let deleting = $state(false);
+
+    async function handleDeleteClick() {
+        if (!targetId || deleting || isDeleting) return;
+        deleting = true;
+        try {
+            if (onDelete) {
+                await onDelete();
+            } else if (deleteRemote) {
+                const ok = await handleDelete({
+                    ids: [targetId],
+                    deleteFn: deleteRemote,
+                    itemName: (m?.location?.() ?? "location").toLowerCase(),
+                });
+                if (ok) {
+                    if (onDeleted) onDeleted(targetId);
+                    else await goto(cancelHref);
+                }
+            }
+        } finally {
+            deleting = false;
+        }
+    }
 
     // --- GRANULAR OPENING HOURS STATE & HELPERS ---
     const DAYS = [
@@ -852,27 +887,43 @@
         {@render children()}
     {/if}
 
-    <div class="flex justify-end gap-3 mt-6">
-        <AsyncButton
-            type="submit"
-            loadingLabel={isUpdating ? i18n.saving : i18n.creating}
-            loading={(rf as any).pending}
-        >
-            {isUpdating ? i18n.saveChanges : i18n.createLocation}
-        </AsyncButton>
-        {#if onCancel}
-            <Button
-                variant="secondary"
-                type="button"
-                size="default"
-                onclick={onCancel}
+    <div class="flex items-center justify-between gap-3 mt-6">
+        <div>
+            {#if canDelete}
+                <AsyncButton
+                    type="button"
+                    variant="destructive"
+                    loadingLabel={m?.deleting?.() ?? "Deleting..."}
+                    loading={isDeleting || deleting}
+                    onclick={handleDeleteClick}
+                >
+                    <Trash2 class="w-4 h-4 mr-1.5" />
+                    {labels?.delete ?? m?.delete?.() ?? "Delete"}
+                </AsyncButton>
+            {/if}
+        </div>
+        <div class="flex justify-end gap-3 ml-auto">
+            <AsyncButton
+                type="submit"
+                loadingLabel={isUpdating ? i18n.saving : i18n.creating}
+                loading={(rf as any).pending}
             >
-                {i18n.cancel}
-            </Button>
-        {:else}
-            <Button variant="secondary" href={cancelHref} size="default">
-                {i18n.cancel}
-            </Button>
-        {/if}
+                {isUpdating ? i18n.saveChanges : i18n.createLocation}
+            </AsyncButton>
+            {#if onCancel}
+                <Button
+                    variant="secondary"
+                    type="button"
+                    size="default"
+                    onclick={onCancel}
+                >
+                    {i18n.cancel}
+                </Button>
+            {:else}
+                <Button variant="secondary" href={cancelHref} size="default">
+                    {i18n.cancel}
+                </Button>
+            {/if}
+        </div>
     </div>
 </form>

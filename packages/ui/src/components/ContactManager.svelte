@@ -274,9 +274,9 @@
         {/if}
     {/snippet}
 
-    {#snippet renderForm({ remoteFunction, schema, isUpdating, initialData, onSuccess, onCancel, id }: any)}
+    {#snippet renderForm({ remoteFunction, schema, isUpdating, initialData, onSuccess, onCancel, onDelete, isDeleting, id }: any)}
         {#if customRenderForm}
-            {@render customRenderForm({ remoteFunction, schema, isUpdating, initialData, onSuccess, onCancel, id })}
+            {@render customRenderForm({ remoteFunction, schema, isUpdating, initialData, onSuccess, onCancel, onDelete, isDeleting, id })}
         {:else}
             <ContactForm
                 {remoteFunction}
@@ -286,6 +286,8 @@
                 initialData={initialData || {}}
                 {onSuccess}
                 {onCancel}
+                {onDelete}
+                {isDeleting}
                 listContactsRemote={listItemsRemote}
                 {listTagsRemote}
                 {createTagRemote}

@@ -7,6 +7,7 @@
         MapPin,
         X,
         User,
+        Trash2,
     } from "@lucide/svelte";
     import { onMount } from "svelte";
     import { toast } from "svelte-sonner";
@@ -16,10 +17,12 @@
         listSystemUsers,
     } from "../../../routes/talents/talents.remote";
     import { createTalent } from "../../../routes/talents/new/create.remote";
+    import { deleteTalent } from "../../../routes/talents/[id]/delete.remote";
     import { listContacts } from "../../../routes/contacts/list.remote";
     import { listLocations } from "../../../routes/locations/list.remote";
     import { createLocation } from "../../../routes/locations/new/create.remote";
     import { updateLocation } from "../../../routes/locations/[id]/update.remote";
+    import { deleteLocation } from "../../../routes/locations/[id]/delete.remote";
     import { readLocation } from "../../../routes/locations/[id]/read.remote";
     import { listTags as listTagsRemote } from "../../../routes/tags/list.remote";
     import { createTag as createTagRemote } from "../../../routes/tags/new/create.remote";
@@ -40,6 +43,7 @@
         ContactManager,
         EntityManager,
         LocationForm,
+        handleDelete,
         matchContactSearch,
         getLastListUrl,
         useFormValidationFeedback,
@@ -53,6 +57,9 @@
         cancelHref?: string;
         onSuccess?: (result: any) => void;
         onCancel?: () => void;
+        onDelete?: () => Promise<boolean | void> | boolean | void;
+        isDeleting?: boolean;
+        onDeleted?: (id: string) => void;
         remoteFunction?: any;
     }
 
@@ -62,10 +69,38 @@
         cancelHref = "/talents",
         onSuccess,
         onCancel,
+        onDelete = undefined,
+        isDeleting = false,
+        onDeleted = undefined,
         remoteFunction = upsertTalent,
     }: Props = $props();
 
     const effectiveCancelHref = $derived(getLastListUrl("talents", cancelHref));
+    const targetId = $derived(talentId || initialData?.id || "");
+    const canDelete = $derived(Boolean(targetId));
+    let deleting = $state(false);
+
+    async function handleDeleteClick() {
+        if (!targetId || deleting || isDeleting) return;
+        deleting = true;
+        try {
+            if (onDelete) {
+                await onDelete();
+            } else {
+                const ok = await handleDelete({
+                    ids: [targetId],
+                    deleteFn: async (ids: string[]) => deleteTalent(ids[0]),
+                    itemName: (m.talent?.() || "talent").toLowerCase(),
+                });
+                if (ok) {
+                    if (onDeleted) onDeleted(targetId);
+                    else await goto(effectiveCancelHref);
+                }
+            }
+        } finally {
+            deleting = false;
+        }
+    }
 
     const rf = $derived(remoteFunction);
 
@@ -793,6 +828,7 @@
                         updateRemote={updateLocation}
                         updateSchema={updateLocationSchema}
                         readItemRemote={readLocation}
+                        deleteItemRemote={deleteLocation}
                         searchPredicate={(item: any, term: string) =>
                             item.name
                                 .toLowerCase()
@@ -814,6 +850,8 @@
                             initialData: formData,
                             onSuccess: os,
                             onCancel: oc,
+                            onDelete: od,
+                            isDeleting: idel,
                             id: lid,
                         }: any)}
                             <LocationForm
@@ -822,6 +860,8 @@
                                 initialData={formData}
                                 onSuccess={os}
                                 onCancel={oc}
+                                onDelete={od}
+                                isDeleting={idel}
                                 isUpdating={!!lid}
                             />
                         {/snippet}
@@ -843,15 +883,31 @@
         
 
     <div
-        class="flex justify-end gap-4 p-6 bg-gray-50 rounded-2xl border border-gray-100"
+        class="flex items-center justify-between gap-4 p-6 bg-gray-50 rounded-2xl border border-gray-100"
     >
-        <Button
-            variant="outline"
-            onclick={() => (onCancel ? onCancel() : goto(effectiveCancelHref))}
-            >{m.cancel()}</Button
-        >
-        <AsyncButton type="submit" loading={rf.pending}
-            >{talentId ? m.save_changes() : m.register_talent()}</AsyncButton
-        >
+        <div>
+            {#if canDelete}
+                <AsyncButton
+                    type="button"
+                    variant="destructive"
+                    loading={isDeleting || deleting}
+                    loadingLabel={m.deleting?.() || "Deleting..."}
+                    onclick={handleDeleteClick}
+                >
+                    <Trash2 class="w-4 h-4 mr-1.5" />
+                    {m.delete?.() || "Delete"}
+                </AsyncButton>
+            {/if}
+        </div>
+        <div class="flex justify-end gap-4 ml-auto">
+            <Button
+                variant="outline"
+                onclick={() => (onCancel ? onCancel() : goto(effectiveCancelHref))}
+                >{m.cancel()}</Button
+            >
+            <AsyncButton type="submit" loading={rf.pending}
+                >{talentId ? m.save_changes() : m.register_talent()}</AsyncButton
+            >
+        </div>
     </div>
 </form>

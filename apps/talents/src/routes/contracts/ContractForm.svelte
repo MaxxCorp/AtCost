@@ -3,8 +3,9 @@
     import { goto } from "$app/navigation";
     import { untrack, onMount } from "svelte";
     import { listContractFrameworks } from "../contract-frameworks/frameworks.remote";
+    import { deleteContract } from "./delete.remote";
     import * as m from "#lib/paraglide/messages.js";
-    import { AsyncButton, Button, translateIssue, getLastListUrl, useFormValidationFeedback } from "@ac/ui";
+    import { AsyncButton, Button, handleDelete, translateIssue, getLastListUrl, useFormValidationFeedback } from "@ac/ui";
     import {
         AWO_BERLIN_DEFAULTS,
         TV_L_DEFAULTS,
@@ -27,6 +28,7 @@
         DollarSign,
         GraduationCap,
         HeartHandshake,
+        Trash2,
     } from "@lucide/svelte";
 
     let {
@@ -36,10 +38,38 @@
         initialData = null,
         onSuccess = undefined,
         onCancel = undefined,
+        onDelete = undefined,
+        isDeleting = false,
+        onDeleted = undefined,
         cancelHref = "/contracts",
     }: any = $props();
 
     const effectiveCancelHref = $derived(getLastListUrl("contracts", cancelHref ?? "/contracts"));
+    const targetId = $derived(initialData?.id ?? "");
+    const canDelete = $derived(isUpdating && Boolean(targetId));
+    let deleting = $state(false);
+
+    async function handleDeleteClick() {
+        if (!targetId || deleting || isDeleting) return;
+        deleting = true;
+        try {
+            if (onDelete) {
+                await onDelete();
+            } else {
+                const ok = await handleDelete({
+                    ids: [targetId],
+                    deleteFn: deleteContract,
+                    itemName: ((m as any).contract?.() || "contract").toLowerCase(),
+                });
+                if (ok) {
+                    if (onDeleted) onDeleted(targetId);
+                    else await goto(effectiveCancelHref);
+                }
+            }
+        } finally {
+            deleting = false;
+        }
+    }
 
     const rf = $derived((typeof remoteFunction === "function" ? remoteFunction() : remoteFunction) as any);
 
@@ -1035,22 +1065,38 @@
     </div>
 
     <!-- Form Actions -->
-    <div class="flex justify-end gap-3 pt-3">
-        {#if onCancel}
-            <Button variant="secondary" type="button" size="default" onclick={onCancel}>
-                {m.cancel ? m.cancel() : "Cancel"}
-            </Button>
-        {:else}
-            <Button variant="secondary" href={effectiveCancelHref} size="default">
-                {m.cancel ? m.cancel() : "Cancel"}
-            </Button>
-        {/if}
-        <AsyncButton
-            type="submit"
-            loadingLabel={isUpdating ? (m.saving ? m.saving() : "Saving...") : (m.saving ? m.saving() : "Creating...")}
-            loading={rf && rf.pending}
-        >
-            {isUpdating ? (m.save_changes ? m.save_changes() : "Save Contract") : (m.create_contract ? m.create_contract() : "Create Contract")}
-        </AsyncButton>
+    <div class="flex items-center justify-between gap-3 pt-3">
+        <div>
+            {#if canDelete}
+                <AsyncButton
+                    type="button"
+                    variant="destructive"
+                    loading={isDeleting || deleting}
+                    loadingLabel={m.deleting ? m.deleting() : "Deleting..."}
+                    onclick={handleDeleteClick}
+                >
+                    <Trash2 class="w-4 h-4 mr-1.5" />
+                    {m.delete ? m.delete() : "Delete"}
+                </AsyncButton>
+            {/if}
+        </div>
+        <div class="flex justify-end gap-3 ml-auto">
+            {#if onCancel}
+                <Button variant="secondary" type="button" size="default" onclick={onCancel}>
+                    {m.cancel ? m.cancel() : "Cancel"}
+                </Button>
+            {:else}
+                <Button variant="secondary" href={effectiveCancelHref} size="default">
+                    {m.cancel ? m.cancel() : "Cancel"}
+                </Button>
+            {/if}
+            <AsyncButton
+                type="submit"
+                loadingLabel={isUpdating ? (m.saving ? m.saving() : "Saving...") : (m.saving ? m.saving() : "Creating...")}
+                loading={rf && rf.pending}
+            >
+                {isUpdating ? (m.save_changes ? m.save_changes() : "Save Contract") : (m.create_contract ? m.create_contract() : "Create Contract")}
+            </AsyncButton>
+        </div>
     </div>
 </form>

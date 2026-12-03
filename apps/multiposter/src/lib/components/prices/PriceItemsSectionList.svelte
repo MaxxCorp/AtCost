@@ -441,6 +441,14 @@
                     isUpdating={true}
                     initialData={consumableData}
                     onSuccess={handleConsumableUpdated}
+                    onDeleted={() => {
+                        if (activeItem) {
+                            localItems = localItems.filter((it) => it.id !== activeItem.id);
+                            onItemRemoved?.(priceList.id, activeItem.id);
+                        }
+                        editingConsumableId = null;
+                        activeItem = null;
+                    }}
                     onCancel={() => {
                         editingConsumableId = null;
                         activeItem = null;
@@ -482,6 +490,14 @@
                     isUpdating={true}
                     initialData={recipeData}
                     onSuccess={handleRecipeUpdated}
+                    onDeleted={() => {
+                        if (activeItem) {
+                            localItems = localItems.filter((it) => it.id !== activeItem.id);
+                            onItemRemoved?.(priceList.id, activeItem.id);
+                        }
+                        editingRecipeId = null;
+                        activeItem = null;
+                    }}
                     onCancel={() => {
                         editingRecipeId = null;
                         activeItem = null;

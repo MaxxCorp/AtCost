@@ -11,6 +11,7 @@
     import { listTalents } from "../../talents/list.remote";
     import { getEntityTalents, associateTalent, dissociateTalent } from "../../talents/associate.remote";
     import { updateTalent } from "../../talents/[id]/update.remote";
+    import { deleteTalent } from "../../talents/[id]/delete.remote";
     import { readTalent } from "../../talents/[id]/read.remote";
     import { unifiedTalentSchema, updateLocationSchema } from "@ac/validations";
     import { getTalentFilterGroups } from "#lib/filters/index.js";
@@ -59,6 +60,12 @@
                 updateRemote={updateTalent}
                 updateSchema={unifiedTalentSchema}
                 readItemRemote={readTalent}
+                deleteItemRemote={async (ids: string[]) => {
+                    for (const tid of ids) {
+                        await deleteTalent(tid);
+                    }
+                    return { success: true };
+                }}
             >
                 {#snippet renderItemLabel(talent: any)}
                     <div class="flex flex-col">
@@ -78,13 +85,15 @@
                     </span>
                 {/snippet}
 
-                {#snippet renderForm({ remoteFunction: rf, id: talentId, initialData, onSuccess, onCancel }: any)}
+                {#snippet renderForm({ remoteFunction: rf, id: talentId, initialData, onSuccess, onCancel, onDelete, isDeleting }: any)}
                     <TalentForm
                         remoteFunction={rf}
                         talentId={talentId}
                         initialData={initialData}
                         onSuccess={onSuccess as any}
                         onCancel={onCancel}
+                        onDelete={onDelete}
+                        isDeleting={isDeleting}
                     />
                 {/snippet}
             </EntityManager>

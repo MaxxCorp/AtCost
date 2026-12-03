@@ -265,7 +265,7 @@
                 </div>
             {/snippet}
 
-            {#snippet renderForm({ remoteFunction, schema, initialData, onSuccess, onCancel, id }: any)}
+            {#snippet renderForm({ remoteFunction, schema, initialData, onSuccess, onCancel, onDelete, isDeleting, id }: any)}
                 <HmoForm
                     {remoteFunction}
                     validationSchema={schema}
@@ -273,6 +273,8 @@
                     initialData={initialData}
                     {onSuccess}
                     {onCancel}
+                    {onDelete}
+                    {isDeleting}
                 />
             {/snippet}
         </EntityManager>

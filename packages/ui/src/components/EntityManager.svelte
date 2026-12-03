@@ -91,6 +91,8 @@
                     onCancel: () => void;
                     id?: string;
                     isUpdating?: boolean;
+                    onDelete?: () => Promise<boolean>;
+                    isDeleting?: boolean;
                 },
             ]
         >;
@@ -841,6 +843,40 @@
         }
     }
 
+    async function handleModalDelete(item: T, currentList: T[]): Promise<boolean> {
+        if (!item?.id || !deleteItemRemote) return false;
+        const confirmed = window.confirm(i18n.deleteConfirmLabel);
+        if (!confirmed) return false;
+        deletingItemId = item.id;
+        try {
+            const result = await withRelatedUpdates(invokeRemote(deleteItemRemote, [item.id]));
+            const success = result !== false && (!result || typeof result !== "object" || result.success !== false);
+            if (!success) {
+                if (mounted) toast.error((result as any)?.error || i18n.deleteFailedLabel);
+                return false;
+            }
+
+            const newList = currentList.filter((i) => i.id !== item.id);
+            localAssociatedItems = newList;
+            selectedIds = selectedIds.filter((id) => id !== item.id);
+            editingItem = null;
+
+            await refreshAssociations();
+            await refreshSelector();
+            onchange?.(newList.map((i) => i.id!).filter(Boolean), newList);
+
+            if (mounted) {
+                toast.success(i18n.deleteSuccessLabel);
+            }
+            return true;
+        } catch (e: any) {
+            if (mounted) toast.error(e?.message || i18n.deleteFailedLabel);
+            return false;
+        } finally {
+            if (mounted) deletingItemId = null;
+        }
+    }
+
     let selectedIds = $state<string[]>([]);
 
     function toggleSelect(id: string) {
@@ -1583,6 +1619,10 @@
                                 onCancel: () => {
                                     editingItem = null;
                                 },
+                                onDelete: deleteItemRemote
+                                    ? () => handleModalDelete(editingItem, currentAssociations)
+                                    : undefined,
+                                isDeleting: deletingItemId === editingItem?.id,
                                 id: editingItem.id,
                             })}
                         {/if}

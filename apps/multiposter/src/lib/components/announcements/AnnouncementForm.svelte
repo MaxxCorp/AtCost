@@ -12,6 +12,7 @@
     import { listTags as listTagsRemote } from "../../../routes/tags/list.remote";
     import { createTag as createTagRemote } from "../../../routes/tags/new/create.remote";
     import { updateTag as updateTagRemote } from "../../../routes/tags/[id]/update.remote";
+    import { deleteTag as deleteTagRemote } from "../../../routes/tags/[id]/delete.remote";
     import { readTag as readTagRemote } from "../../../routes/tags/[id]/read.remote";
     import {
         listTagCategories as listTagCategoriesRemote,
@@ -29,6 +30,7 @@
 
     import { createLocation } from "../../../routes/locations/new/create.remote";
     import { updateLocation } from "../../../routes/locations/[id]/update.remote";
+    import { deleteLocation } from "../../../routes/locations/[id]/delete.remote";
     import { readLocation } from "../../../routes/locations/[id]/read.remote";
     import {
         createLocationSchema,
@@ -49,6 +51,7 @@
     } from "../../../routes/contacts/associate.remote";
     import { createContact } from "../../../routes/contacts/new/create.remote";
     import { updateContact } from "../../../routes/contacts/[id]/update.remote";
+    import { deleteContact } from "../../../routes/contacts/[id]/delete.remote";
     import { readContact } from "../../../routes/contacts/[id]/read.remote";
     import {
         createContactSchema,
@@ -311,6 +314,7 @@
                         updateRemote={updateTagRemote}
                         updateSchema={updateTagSchema}
                         readItemRemote={readTagRemote}
+                        deleteItemRemote={deleteTagRemote}
                         categories={availableTagCategories}
                         categoriesRemote={listTagCategoriesRemote}
                         createCategoryRemote={createTagCategoryCommand}
@@ -370,6 +374,7 @@
                             updateRemote={updateLocation}
                             updateSchema={updateLocationSchema}
                             readItemRemote={readLocation}
+                            deleteItemRemote={deleteLocation}
                             searchPredicate={(l: Location, q: string) => {
                                 return (
                                     l.name
@@ -425,6 +430,8 @@
                                 initialData: formData,
                                 onSuccess,
                                 onCancel,
+                                onDelete,
+                                isDeleting,
                             }: any)}
                                 <LocationForm
                                     remoteFunction={rf}
@@ -433,6 +440,8 @@
                                     initialData={formData}
                                     {onSuccess}
                                     {onCancel}
+                                    {onDelete}
+                                    {isDeleting}
                                     labels={{
                                         name: m.location_name(),
                                         street: m.street(),
@@ -551,6 +560,7 @@
                     updateRemote={updateContact}
                     updateSchema={updateContactSchema}
                     readItemRemote={readContact}
+                    deleteItemRemote={deleteContact}
                     searchPredicate={matchContactSearch}
                     loadingLabel={m.loading_item({ item: m.contacts() })}
                     noItemsLabel={m.no_items_associated_label({
@@ -603,6 +613,8 @@
                         initialData: formData,
                         onSuccess,
                         onCancel,
+                        onDelete,
+                        isDeleting,
                         id,
                     }: any)}
                         <ContactForm
@@ -611,6 +623,8 @@
                             initialData={formData}
                             {onSuccess}
                             {onCancel}
+                            {onDelete}
+                            {isDeleting}
                             contactId={id}
                         />
                     {/snippet}

@@ -16,6 +16,7 @@
     import { addAssociation, removeAssociation, fetchEntityContacts } from "../../contacts/associate.remote";
     import { createContact } from "../../contacts/new/create.remote";
     import { updateContact } from "../../contacts/[id]/update.remote";
+    import { deleteContact } from "../../contacts/[id]/delete.remote";
     import { readContact } from "../../contacts/[id]/read.remote";
     import { createContactSchema, updateContactSchema } from "#lib/validations/contacts.js";
     import ContactForm from "#lib/components/contacts/ContactForm.svelte";
@@ -120,6 +121,7 @@
                                             updateRemote={updateContact}
                                             updateSchema={updateContactSchema}
                                             readItemRemote={readContact}
+                                            deleteItemRemote={deleteContact}
                                             searchPredicate={matchContactSearch}
                                             loadingLabel={m.loading_item({ item: m.feature_contacts_title() })}
                                             noItemsFoundLabel={m.no_items_found({ item: m.feature_contacts_title() })}
@@ -151,6 +153,8 @@
                                                     initialData={props.initialData}
                                                     onSuccess={props.onSuccess}
                                                     onCancel={props.onCancel}
+                                                    onDelete={props.onDelete}
+                                                    isDeleting={props.isDeleting}
                                                     contactId={props.id}
                                                 />
                                             {/snippet}
