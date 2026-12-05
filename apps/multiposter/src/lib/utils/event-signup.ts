@@ -4,6 +4,7 @@
  */
 
 import { parseDateTime, toZoned } from '@internationalized/date';
+import { getContactHeadcount } from './participants.js';
 
 export const DEFAULT_SIGN_UP_CLOSURE_TIME = '23:59';
 
@@ -181,6 +182,169 @@ export function isSignUpClosed(
 }
 
 /**
+ * Parses a positive whole-number capacity from a number or string such as `"50 people"`.
+ * Returns `null` when empty, negative, zero, or non-numeric.
+ */
+export function parsePositiveCapacity(raw: unknown): number | null {
+	if (raw === null || raw === undefined) return null;
+	if (typeof raw === 'number') {
+		return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
+	}
+	const str = String(raw).trim();
+	if (!str || str.startsWith('-')) return null;
+	const match = str.match(/\d+/);
+	if (!match) return null;
+	const parsed = Number.parseInt(match[0], 10);
+	return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+export type DefaultSignUpCapacityResult = {
+	capacity: number | null;
+	source: 'rooms' | 'locations' | null;
+};
+
+/**
+ * Computes the default self-signup maximum capacity from associated room resources
+ * (priority 1: sum of `maxOccupancy` for `type === 'room'`) or associated locations
+ * (priority 2: sum of parsed positive `capacity` across locations).
+ */
+export function resolveDefaultSignUpCapacity(
+	resources?: Array<{ type?: string | null; maxOccupancy?: number | null }> | null,
+	locations?: Array<{ capacity?: string | number | null }> | null
+): DefaultSignUpCapacityResult {
+	if (Array.isArray(resources)) {
+		let roomSum = 0;
+		for (const r of resources) {
+			if (r?.type !== 'room') continue;
+			const occ = parsePositiveCapacity(r.maxOccupancy);
+			if (occ !== null) roomSum += occ;
+		}
+		if (roomSum > 0) {
+			return { capacity: roomSum, source: 'rooms' };
+		}
+	}
+	if (Array.isArray(locations)) {
+		let locSum = 0;
+		for (const l of locations) {
+			const cap = parsePositiveCapacity(l?.capacity);
+			if (cap !== null) locSum += cap;
+		}
+		if (locSum > 0) {
+			return { capacity: locSum, source: 'locations' };
+		}
+	}
+	return { capacity: null, source: null };
+}
+
+/**
+ * Resolves the active maximum participant limit for self-signup when mode is
+ * `'recommended'` or `'required'` and `signUpLimitEnabled` is true.
+ */
+export function resolveEffectiveSignUpMaxParticipants(
+	event:
+		| {
+				signUpMode?: string | null;
+				signUpLimitEnabled?: boolean | string | null;
+				signUpMaxParticipants?: number | string | null;
+		  }
+		| null
+		| undefined
+): number | null {
+	if (!event) return null;
+	if (event.signUpMode !== 'recommended' && event.signUpMode !== 'required') return null;
+	if (!parseBoolFlag(event.signUpLimitEnabled)) return null;
+	return parsePositiveCapacity(event.signUpMaxParticipants);
+}
+
+/**
+ * Computes the total registered headcount from associated event contacts,
+ * accounting for each non-declined contact's `partySize` (>= 1).
+ */
+export function computeEventContactsHeadcount(
+	event:
+		| {
+				signUpOccupancy?: number | null;
+				contacts?: any[];
+				participationStatuses?: Record<string, string>;
+		  }
+		| null
+		| undefined
+): number {
+	if (!event) return 0;
+	if (typeof event.signUpOccupancy === 'number' && Number.isFinite(event.signUpOccupancy)) {
+		return Math.max(0, Math.floor(event.signUpOccupancy));
+	}
+	if (!Array.isArray(event.contacts) || event.contacts.length === 0) return 0;
+	let total = 0;
+	for (const c of event.contacts) {
+		const id = typeof c === 'string' ? c : c?.id ?? c?.contact?.id;
+		const statusFromMap = id ? event.participationStatuses?.[id] : undefined;
+		const participationStatus =
+			typeof c === 'object' && c !== null
+				? c.participationStatus ?? statusFromMap
+				: statusFromMap;
+		const partySize = typeof c === 'object' && c !== null ? c.partySize : 1;
+		total += getContactHeadcount({ partySize, participationStatus });
+	}
+	return total;
+}
+
+export function isSignUpOccupancyReached(
+	occupancy: number,
+	maxParticipants: number | null | undefined
+): boolean {
+	return (
+		maxParticipants !== null &&
+		maxParticipants !== undefined &&
+		Number.isFinite(maxParticipants) &&
+		maxParticipants > 0 &&
+		occupancy >= maxParticipants
+	);
+}
+
+export function getSignUpRemainingSpots(
+	occupancy: number,
+	maxParticipants: number | null | undefined
+): number | null {
+	if (
+		maxParticipants === null ||
+		maxParticipants === undefined ||
+		!Number.isFinite(maxParticipants) ||
+		maxParticipants <= 0
+	) {
+		return null;
+	}
+	return Math.max(0, maxParticipants - occupancy);
+}
+
+/**
+ * Checks whether self-signup is closed due to either the mandatory closure timestamp
+ * having elapsed OR the optional capacity limit (`signUpLimitEnabled`) having been reached.
+ */
+export function isEventSignUpClosed(
+	event:
+		| {
+				signUpMode?: string | null;
+				signUpClosureDate?: string | Date | null;
+				signUpLimitEnabled?: boolean | string | null;
+				signUpMaxParticipants?: number | string | null;
+				signUpOccupancy?: number | null;
+				contacts?: any[];
+				participationStatuses?: Record<string, string>;
+		  }
+		| null
+		| undefined,
+	now: Date = new Date()
+): boolean {
+	if (!event) return false;
+	if (event.signUpMode !== 'recommended' && event.signUpMode !== 'required') return false;
+	if (isSignUpClosed(event.signUpMode, event.signUpClosureDate, now)) return true;
+	const max = resolveEffectiveSignUpMaxParticipants(event);
+	if (max === null) return false;
+	return isSignUpOccupancyReached(computeEventContactsHeadcount(event), max);
+}
+
+/**
  * Formats a signup closure date (and optional time when differing from default 23:59)
  * for UI display in the viewer's local timezone (or explicit `timeZone`).
  */
@@ -287,6 +451,11 @@ export function formatKioskSignUpCompact(
 		signUpMode?: string | null;
 		signUpClosureDate?: string | Date | null;
 		signUpRecurrence?: string[] | string | null;
+		signUpLimitEnabled?: boolean | string | null;
+		signUpMaxParticipants?: number | string | null;
+		signUpOccupancy?: number | null;
+		contacts?: any[];
+		participationStatuses?: Record<string, string>;
 		resolvedSignUpContact?: { name?: string | null; phone?: string | null; email?: string | null } | null;
 	} | null | undefined,
 	labels: {
@@ -294,6 +463,7 @@ export function formatKioskSignUpCompact(
 		by: (date: string) => string;
 		orContact: (contact: string) => string;
 		closed: string;
+		full?: (current: number, max: number) => string;
 		reqPlain?: string;
 		reqContact?: (contact: string) => string;
 		byPlain?: (date: string) => string;
@@ -304,15 +474,33 @@ export function formatKioskSignUpCompact(
 	options?: {
 		recurringDeadlineLabel?: string;
 		allOccurrencesClosed?: boolean;
+		allOccurrencesFull?: boolean;
 		showQrCode?: boolean;
 	}
 ): string {
-	if (!event || event.signUpMode !== 'required') return '';
+	if (!event || (event.signUpMode !== 'required' && event.signUpMode !== 'recommended')) {
+		return '';
+	}
 
 	const c = event.resolvedSignUpContact;
 	const contactChannel = c?.phone?.trim() || c?.email?.trim() || '';
 	const recurringLabel = options?.recurringDeadlineLabel?.trim();
 	const showQrCode = options?.showQrCode ?? true;
+
+	const max = resolveEffectiveSignUpMaxParticipants(event);
+	const occ = computeEventContactsHeadcount(event);
+	const isSingleFull = isSignUpOccupancyReached(occ, max);
+	const isFull = recurringLabel ? Boolean(options?.allOccurrencesFull) : isSingleFull;
+
+	if (event.signUpMode === 'recommended') {
+		if (!isFull) return '';
+		return max !== null && labels.full ? labels.full(occ, max) : labels.closed;
+	}
+
+	if (isFull) {
+		const fullLabel = max !== null && labels.full ? labels.full(occ, max) : labels.closed;
+		return contactChannel ? `${fullLabel} (${contactChannel})` : fullLabel;
+	}
 
 	const isClosed = recurringLabel
 		? Boolean(options?.allOccurrencesClosed)
@@ -344,8 +532,9 @@ export function formatKioskSignUpCompact(
 }
 
 /**
- * Normalizes event sign-up persistence fields. When signUpMode is not `'required'`,
- * closure date, signup recurrence, and signup contact overrides are cleared to null/false.
+ * Normalizes event sign-up persistence fields. When signUpMode is `'off'`,
+ * all signup fields are cleared. When `'recommended'`, capacity limits are preserved
+ * while closure date, signup recurrence, and contact overrides are cleared.
  */
 export function extractSignUpFields(data: {
 	signUpMode?: string | null;
@@ -353,16 +542,39 @@ export function extractSignUpFields(data: {
 	signUpRecurrence?: string[] | string | null;
 	signUpContactId?: string | null;
 	signUpContactOverridden?: boolean | string | null;
+	signUpLimitEnabled?: boolean | string | null;
+	signUpMaxParticipants?: number | string | null;
+	signUpMaxParticipantsOverridden?: boolean | string | null;
 	recurrence?: string[] | string | null;
 }) {
 	const mode = (data.signUpMode || 'off') as 'off' | 'recommended' | 'required';
+	if (mode === 'off') {
+		return {
+			signUpMode: mode,
+			signUpClosureDate: null as Date | null,
+			signUpRecurrence: null as string[] | null,
+			signUpContactId: null as string | null,
+			signUpContactOverridden: false,
+			signUpLimitEnabled: false,
+			signUpMaxParticipants: null as number | null,
+			signUpMaxParticipantsOverridden: false
+		};
+	}
+
+	const limitEnabled = parseBoolFlag(data.signUpLimitEnabled);
+	const maxParticipants = limitEnabled ? parsePositiveCapacity(data.signUpMaxParticipants) : null;
+	const maxOverridden = limitEnabled ? parseBoolFlag(data.signUpMaxParticipantsOverridden) : false;
+
 	if (mode !== 'required') {
 		return {
 			signUpMode: mode,
 			signUpClosureDate: null as Date | null,
 			signUpRecurrence: null as string[] | null,
 			signUpContactId: null as string | null,
-			signUpContactOverridden: false
+			signUpContactOverridden: false,
+			signUpLimitEnabled: limitEnabled,
+			signUpMaxParticipants: maxParticipants,
+			signUpMaxParticipantsOverridden: maxOverridden
 		};
 	}
 
@@ -382,7 +594,10 @@ export function extractSignUpFields(data: {
 		signUpClosureDate: closureDate,
 		signUpRecurrence: effectiveSignUpRecurrence,
 		signUpContactId: rawContactId.length > 0 ? rawContactId : null,
-		signUpContactOverridden: parseBoolFlag(data.signUpContactOverridden)
+		signUpContactOverridden: parseBoolFlag(data.signUpContactOverridden),
+		signUpLimitEnabled: limitEnabled,
+		signUpMaxParticipants: maxParticipants,
+		signUpMaxParticipantsOverridden: maxOverridden
 	};
 }
 

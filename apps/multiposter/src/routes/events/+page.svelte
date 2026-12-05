@@ -31,6 +31,7 @@
 		RefreshCw,
 		Tag as TagIcon,
 		Check,
+		Users,
 	} from "@lucide/svelte";
 	import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
 	import { toast } from "svelte-sonner";
@@ -64,6 +65,13 @@
 		groupSeriesEvents,
 		unrollSeriesEvents,
 	} from "#lib/utils/event-series.js";
+	import {
+		isEventSignUpClosed,
+		resolveEffectiveSignUpMaxParticipants,
+		computeEventContactsHeadcount,
+		isSignUpOccupancyReached,
+		getSignUpRemainingSpots,
+	} from "#lib/utils/event-signup.js";
 	import { getLocale } from "#lib/paraglide/runtime.js";
 
 	function formatDate(dateStr: string | null | undefined) {
@@ -896,6 +904,37 @@
 										</span>
 									{/each}
 								</div>
+							{/if}
+
+							{#if (displayDateEvent.signUpMode ?? event.signUpMode) === 'recommended' || (displayDateEvent.signUpMode ?? event.signUpMode) === 'required'}
+								{@const signUpSubject = useUpcomingSummary && upcomingInst ? { ...event, ...upcomingInst, signUpMode: upcomingInst.signUpMode ?? event.signUpMode } : event}
+								{@const effectiveMax = resolveEffectiveSignUpMaxParticipants(signUpSubject)}
+								{@const signUpOcc = computeEventContactsHeadcount(signUpSubject)}
+								{@const signUpFull = isSignUpOccupancyReached(signUpOcc, effectiveMax)}
+								{@const signUpClosed = isEventSignUpClosed(signUpSubject)}
+								{@const remainingSpots = getSignUpRemainingSpots(signUpOcc, effectiveMax)}
+								{#if effectiveMax !== null || signUpClosed}
+									<div class="flex flex-wrap items-center gap-1.5 mt-2">
+										{#if effectiveMax !== null}
+											<span
+												title={signUpFull ? undefined : m.sign_up_spots_remaining({ remaining: String(remainingSpots ?? 0), current: String(signUpOcc), max: String(effectiveMax) })}
+												class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border {signUpFull || signUpClosed ? 'bg-red-100 text-red-800 border-red-200 dark:bg-red-950/80 dark:text-red-300 dark:border-red-800/60' : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/50'}"
+											>
+												<Users class="w-3.5 h-3.5 shrink-0" />
+												<span>
+													{signUpFull
+														? m.sign_up_full_closed({ current: String(signUpOcc), max: String(effectiveMax) })
+														: m.sign_up_capacity_status({ current: String(signUpOcc), max: String(effectiveMax) })}
+												</span>
+											</span>
+										{:else if signUpClosed}
+											<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-red-100 text-red-800 border-red-200 dark:bg-red-950/80 dark:text-red-300 dark:border-red-800/60">
+												<Users class="w-3.5 h-3.5 shrink-0" />
+												<span>{m.kiosk_sign_up_closed()}</span>
+											</span>
+										{/if}
+									</div>
+								{/if}
 							{/if}
 
 							{#if isSeriesEvent(event)}

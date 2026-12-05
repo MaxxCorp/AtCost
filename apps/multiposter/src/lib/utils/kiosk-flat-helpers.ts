@@ -10,6 +10,9 @@ export type SeriesInstanceInfo = {
     startDateTime: string;
     endDateTime?: string | null;
     signUpClosureDate?: string | null;
+    signUpLimitEnabled?: boolean | null;
+    signUpMaxParticipants?: number | null;
+    signUpOccupancy?: number | null;
     status?: string | null;
     isAllDay?: boolean;
     locations?: any[];
@@ -291,6 +294,9 @@ export function compressSeriesEvents(
                             startDateTime: d.toISOString(),
                             endDateTime: g.endDateTime,
                             signUpClosureDate: g.signUpClosureDate ?? null,
+                            signUpLimitEnabled: g.signUpLimitEnabled ?? null,
+                            signUpMaxParticipants: g.signUpMaxParticipants ?? null,
+                            signUpOccupancy: g.signUpOccupancy ?? null,
                             status: g.status || 'confirmed',
                             isAllDay: g.isAllDay,
                             locations: g.locations,
@@ -305,6 +311,9 @@ export function compressSeriesEvents(
                             existing.locations = g.locations;
                             existing.resources = g.resources;
                             existing.signUpClosureDate = g.signUpClosureDate ?? existing.signUpClosureDate ?? null;
+                            existing.signUpLimitEnabled = g.signUpLimitEnabled ?? existing.signUpLimitEnabled ?? null;
+                            existing.signUpMaxParticipants = g.signUpMaxParticipants ?? existing.signUpMaxParticipants ?? null;
+                            existing.signUpOccupancy = g.signUpOccupancy ?? existing.signUpOccupancy ?? null;
                         }
                     }
                 }

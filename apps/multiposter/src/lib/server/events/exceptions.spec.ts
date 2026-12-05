@@ -222,4 +222,41 @@ describe('hasVirtualInstanceChanged', () => {
 			})
 		).toBe(true);
 	});
+
+	it('tracks signUpLimitEnabled, signUpMaxParticipants, and signUpMaxParticipantsOverridden changes', () => {
+		const unchangedCap = {
+			master: {
+				summary: baseMaster.summary,
+				signUpMode: 'recommended',
+				signUpLimitEnabled: true,
+				signUpMaxParticipants: 25,
+				signUpMaxParticipantsOverridden: false
+			} as any,
+			submitted: {
+				summary: baseMaster.summary,
+				signUpMode: 'recommended',
+				signUpLimitEnabled: 'true',
+				signUpMaxParticipants: '25',
+				signUpMaxParticipantsOverridden: 'false'
+			},
+			targetStart: baseTargetStart,
+			targetEnd: baseTargetEnd,
+			submittedStart: baseTargetStart,
+			submittedEnd: baseTargetEnd
+		};
+
+		expect(hasVirtualInstanceChanged(unchangedCap)).toBe(false);
+		expect(
+			hasVirtualInstanceChanged({
+				...unchangedCap,
+				submitted: { ...unchangedCap.submitted, signUpMaxParticipants: '30', signUpMaxParticipantsOverridden: 'true' }
+			})
+		).toBe(true);
+		expect(
+			hasVirtualInstanceChanged({
+				...unchangedCap,
+				submitted: { ...unchangedCap.submitted, signUpLimitEnabled: 'false' }
+			})
+		).toBe(true);
+	});
 });

@@ -1,5 +1,6 @@
 import { command, query, requested } from '$app/server';
 import {
+    db,
     addLocationAssociation as attachLocation,
     removeLocationAssociation as detachLocation,
     fetchEntityLocations as queryEntityLocations,
@@ -7,6 +8,7 @@ import {
 import { locationAssociationSchema, getLocationAssociationsSchema } from '@ac/validations';
 import { getAuthenticatedUser, ensureAccess } from '#lib/server/authorization.js';
 import { resolveEventIdForAssociations } from '#lib/server/events/exceptions.js';
+import { reconcileEventSignUpCapacityIfUnoverridden } from '#lib/server/events/participants.js';
 import { commitEventChange } from '#lib/server/events/sync-commit.js';
 
 export const addLocationAssociation = command(locationAssociationSchema, async (data) => {
@@ -21,6 +23,7 @@ export const addLocationAssociation = command(locationAssociationSchema, async (
 
     await attachLocation({ type, entityId: targetEntityId, locationId });
     if (type === 'event') {
+        await reconcileEventSignUpCapacityIfUnoverridden(db, targetEntityId);
         await commitEventChange({
             action: 'update',
             ids: [entityId, targetEntityId],
@@ -53,6 +56,7 @@ export const removeLocationAssociation = command(locationAssociationSchema, asyn
 
     await detachLocation({ type, entityId: targetEntityId, locationId });
     if (type === 'event') {
+        await reconcileEventSignUpCapacityIfUnoverridden(db, targetEntityId);
         await commitEventChange({
             action: 'update',
             ids: [entityId, targetEntityId],

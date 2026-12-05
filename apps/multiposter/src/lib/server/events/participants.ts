@@ -1,5 +1,16 @@
-import { event, eventContact, eq, inArray, sql } from '@ac/db';
+import {
+	event,
+	eventContact,
+	eventLocation,
+	eventResource,
+	location,
+	resource,
+	eq,
+	inArray,
+	sql,
+} from '@ac/db';
 import { getContactHeadcount } from '#lib/utils/participants.js';
+import { resolveDefaultSignUpCapacity } from '#lib/utils/event-signup.js';
 
 /**
  * Applies a relative participant count delta to an event row,
@@ -115,5 +126,65 @@ export async function reconcileEventParticipantsCount(
 				.set({ participantsCount: actualHeadcount, updatedAt: new Date() })
 				.where(eq(event.id, targetEventId));
 		}
+	}
+}
+
+/**
+ * Resolves the default maximum self-signup participant capacity for a stored event
+ * using room resource `maxOccupancy` (priority 1) or location `capacity` (priority 2).
+ */
+export async function resolveStoredEventDefaultCapacity(
+	client: any,
+	targetEventId: string
+): Promise<number | null> {
+	const [resourceRows, locationRows] = await Promise.all([
+		client
+			.select({
+				type: resource.type,
+				maxOccupancy: resource.maxOccupancy,
+			})
+			.from(eventResource)
+			.innerJoin(resource, eq(eventResource.resourceId, resource.id))
+			.where(eq(eventResource.eventId, targetEventId)),
+		client
+			.select({
+				capacity: location.capacity,
+			})
+			.from(eventLocation)
+			.innerJoin(location, eq(eventLocation.locationId, location.id))
+			.where(eq(eventLocation.eventId, targetEventId)),
+	]);
+
+	return resolveDefaultSignUpCapacity(resourceRows, locationRows).capacity;
+}
+
+/**
+ * Recomputes and updates `signUpMaxParticipants` from associated room/location defaults
+ * when capacity limiting is enabled and not manually overridden.
+ */
+export async function reconcileEventSignUpCapacityIfUnoverridden(
+	client: any,
+	targetEventId: string
+): Promise<void> {
+	const [row] = await client
+		.select({
+			signUpMode: event.signUpMode,
+			signUpLimitEnabled: event.signUpLimitEnabled,
+			signUpMaxParticipantsOverridden: event.signUpMaxParticipantsOverridden,
+			signUpMaxParticipants: event.signUpMaxParticipants,
+		})
+		.from(event)
+		.where(eq(event.id, targetEventId));
+
+	if (!row) return;
+	if (row.signUpMode !== 'recommended' && row.signUpMode !== 'required') return;
+	if (!row.signUpLimitEnabled || row.signUpMaxParticipantsOverridden) return;
+
+	const nextCap = await resolveStoredEventDefaultCapacity(client, targetEventId);
+	if (nextCap !== null && nextCap !== row.signUpMaxParticipants) {
+		await client
+			.update(event)
+			.set({ signUpMaxParticipants: nextCap, updatedAt: new Date() })
+			.where(eq(event.id, targetEventId));
 	}
 }

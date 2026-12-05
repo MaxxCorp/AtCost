@@ -12,9 +12,19 @@ import { parseDateTime, toZoned } from '@internationalized/date';
 import { createDefaultCampaignContent, getCampaignTargetIds, type CampaignContent } from '@ac/validations';
 import { hasVirtualInstanceChanged } from '#lib/server/events/exceptions.js';
 import { computeOccurrenceSignUpClosureDate } from '#lib/server/events/recurrence.js';
-import { getStoredEventContactsHeadcount, reconcileEventParticipantsCount } from '#lib/server/events/participants.js';
+import {
+	getStoredEventContactsHeadcount,
+	reconcileEventParticipantsCount,
+	reconcileEventSignUpCapacityIfUnoverridden
+} from '#lib/server/events/participants.js';
 import { isSeriesItem } from '#lib/utils/event-series.js';
-import { extractSignUpFields, normalizeSignUpRecurrence, parseBoolFlag, parseSignUpClosureDate } from '#lib/utils/event-signup.js';
+import {
+	extractSignUpFields,
+	normalizeSignUpRecurrence,
+	parseBoolFlag,
+	parsePositiveCapacity,
+	parseSignUpClosureDate
+} from '#lib/utils/event-signup.js';
 import * as m from '#lib/paraglide/messages.js';
 
 // Complete rewrite to support recurrence and use helper
@@ -153,6 +163,9 @@ export const updateEvent = form(updateEventSchema, async (data) => {
 				recurrence: resolvedSeriesRecurrence,
 			});
 			updateData.signUpMode = signUpFields.signUpMode;
+			updateData.signUpLimitEnabled = signUpFields.signUpLimitEnabled;
+			updateData.signUpMaxParticipants = signUpFields.signUpMaxParticipants;
+			updateData.signUpMaxParticipantsOverridden = signUpFields.signUpMaxParticipantsOverridden;
 			if (signUpFields.signUpMode !== 'required') {
 				updateData.signUpClosureDate = null;
 				updateData.signUpRecurrence = null;
@@ -187,6 +200,20 @@ export const updateEvent = form(updateEventSchema, async (data) => {
 			}
 			if (data.signUpContactOverridden !== undefined) {
 				updateData.signUpContactOverridden = parseBoolFlag(data.signUpContactOverridden);
+			}
+			if (data.signUpLimitEnabled !== undefined) {
+				const enabled = parseBoolFlag(data.signUpLimitEnabled);
+				updateData.signUpLimitEnabled = enabled;
+				if (!enabled) {
+					updateData.signUpMaxParticipants = null;
+					updateData.signUpMaxParticipantsOverridden = false;
+				}
+			}
+			if (data.signUpMaxParticipants !== undefined && updateData.signUpLimitEnabled !== false) {
+				updateData.signUpMaxParticipants = parsePositiveCapacity(data.signUpMaxParticipants);
+			}
+			if (data.signUpMaxParticipantsOverridden !== undefined && updateData.signUpLimitEnabled !== false) {
+				updateData.signUpMaxParticipantsOverridden = parseBoolFlag(data.signUpMaxParticipantsOverridden);
 			}
 		}
 
@@ -314,6 +341,9 @@ export const updateEvent = form(updateEventSchema, async (data) => {
 								signUpClosureDate: updateData.signUpClosureDate,
 								signUpContactId: updateData.signUpContactId,
 								signUpContactOverridden: updateData.signUpContactOverridden,
+								signUpLimitEnabled: updateData.signUpLimitEnabled,
+								signUpMaxParticipants: updateData.signUpMaxParticipants,
+								signUpMaxParticipantsOverridden: updateData.signUpMaxParticipantsOverridden,
 								prepMinutes: data.prepMinutes,
 								teardownMinutes: data.teardownMinutes,
 								reminders
@@ -704,6 +734,24 @@ export const updateEvent = form(updateEventSchema, async (data) => {
 				submittedCount: data.participantsCount,
 				previousContactsHeadcount,
 			});
+			await reconcileEventSignUpCapacityIfUnoverridden(tx, targetId);
+
+			const [verifiedCap] = await tx
+				.select({
+					signUpMode: event.signUpMode,
+					signUpLimitEnabled: event.signUpLimitEnabled,
+					signUpMaxParticipants: event.signUpMaxParticipants
+				})
+				.from(event)
+				.where(eq(event.id, targetId));
+			if (
+				verifiedCap &&
+				(verifiedCap.signUpMode === 'recommended' || verifiedCap.signUpMode === 'required') &&
+				verifiedCap.signUpLimitEnabled &&
+				(!verifiedCap.signUpMaxParticipants || verifiedCap.signUpMaxParticipants < 1)
+			) {
+				throw new Error(m.sign_up_max_participants_required());
+			}
 
 			// Clean up legacy series record if recurrence was explicitly cleared
 			if (data.recurrence === null || (Array.isArray(data.recurrence) && data.recurrence.length === 0)) {

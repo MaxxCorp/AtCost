@@ -17,7 +17,11 @@
 		getEventDurationDays,
 		getEventDateParts
 	} from '#lib/utils/format-event-date.js';
-	import { getKioskSignUpText } from '#lib/utils/kiosk-signup.js';
+	import { getKioskSignUpText, isKioskEventSignUpClosed } from '#lib/utils/kiosk-signup.js';
+	import {
+		resolveEffectiveSignUpMaxParticipants,
+		computeEventContactsHeadcount
+	} from '#lib/utils/event-signup.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import HierLogo from './hier/HierLogo.svelte';
 	import { HIER_PALETTE } from './hier/types.js';
@@ -399,15 +403,27 @@
 								</td>
 								<td class="py-3.5 px-5 align-middle">
 									<div class="flex flex-wrap gap-1.5 max-h-[8vh] overflow-hidden">
-										{#if (item as any).signUpMode === 'required'}
+										{#if (item as any).signUpMode === 'required' || (item as any).signUpMode === 'recommended'}
 											{@const compactSignUp = getKioskSignUpText(item as any, {
 												showQrCode: Boolean((item as any).qrCodeDataUrl || (item as any).qrCodePath)
 											})}
+											{@const signUpClosed = isKioskEventSignUpClosed(item as any)}
+											{@const signUpMax = resolveEffectiveSignUpMaxParticipants(item as any)}
+											{@const signUpOcc = computeEventContactsHeadcount(item as any)}
 											{#if compactSignUp}
 												<span
-													class="px-2.5 py-0.5 bg-[#ffec00]/20 border border-[#ffec00]/50 rounded-full text-[#ffec00] text-xs font-bold inline-flex items-center gap-1"
+													class="px-2.5 py-0.5 rounded-full text-xs inline-flex items-center gap-1 border {signUpClosed
+														? 'bg-red-500/25 border-red-400/60 text-red-200 font-bold'
+														: 'bg-[#ffec00]/20 border-[#ffec00]/50 text-[#ffec00] font-bold'}"
 												>
 													{compactSignUp}
+												</span>
+											{/if}
+											{#if signUpMax !== null && !signUpClosed}
+												<span
+													class="px-2.5 py-0.5 bg-emerald-500/20 border border-emerald-400/40 rounded-full text-emerald-200 text-xs font-bold inline-flex items-center gap-1"
+												>
+													{m.sign_up_capacity_status({ current: String(signUpOcc), max: String(signUpMax) })}
 												</span>
 											{/if}
 										{/if}

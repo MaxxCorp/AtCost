@@ -6,6 +6,7 @@ import {
 	type ResolvedContact
 } from './contact-resolution.js';
 import { getEventRooms } from '#lib/utils/format-rooms.js';
+import { computeEventContactsHeadcount } from '#lib/utils/event-signup.js';
 
 function sanitizePreResolvedContact(rc: any): ResolvedContact | null {
 	if (!rc || rc.isPublic !== true) return null;
@@ -369,12 +370,21 @@ export function sanitizePublicSeriesInstance(inst: any): any | null {
 			? getEventRooms({ locations: publicLocations ?? [], resources: publicResources ?? [] })
 			: undefined;
 
+	const instanceLimitEnabled = inst.signUpMode !== 'off' && Boolean(inst.signUpLimitEnabled);
+	const instanceSignUpOccupancy = instanceLimitEnabled
+		? computeEventContactsHeadcount(inst)
+		: undefined;
+
 	return {
 		id: inst.id,
 		summary: inst.summary,
 		startDateTime: toIsoSafe(inst.startDateTime),
 		endDateTime: toIsoSafe(inst.endDateTime),
 		signUpClosureDate: toIsoSafe(inst.signUpClosureDate),
+		...(inst.signUpMode !== undefined ? { signUpMode: inst.signUpMode } : {}),
+		signUpLimitEnabled: instanceLimitEnabled,
+		signUpMaxParticipants: instanceLimitEnabled ? (inst.signUpMaxParticipants ?? null) : null,
+		...(instanceSignUpOccupancy !== undefined ? { signUpOccupancy: instanceSignUpOccupancy } : {}),
 		isAllDay: Boolean(inst.isAllDay),
 		status: inst.status,
 		isPublic: true,
@@ -493,6 +503,12 @@ export function sanitizePublicEvent(event: any): any | null {
 			? filterPublicLocations(event.seriesMaster.locations)
 			: undefined;
 		const resolvedMasterSignUpMode = event.seriesMaster.signUpMode ?? event.signUpMode ?? 'off';
+		const masterLimitEnabled =
+			(resolvedMasterSignUpMode === 'recommended' || resolvedMasterSignUpMode === 'required') &&
+			Boolean(event.seriesMaster.signUpLimitEnabled);
+		const masterOccupancy = masterLimitEnabled
+			? computeEventContactsHeadcount(event.seriesMaster)
+			: undefined;
 		publicSeriesMaster = {
 			id: event.seriesMaster.id,
 			summary: event.seriesMaster.summary,
@@ -505,6 +521,9 @@ export function sanitizePublicEvent(event: any): any | null {
 					? toIsoSafe(event.seriesMaster.signUpClosureDate)
 					: null,
 			signUpRecurrence: event.seriesMaster.signUpRecurrence ?? null,
+			signUpLimitEnabled: masterLimitEnabled,
+			signUpMaxParticipants: masterLimitEnabled ? (event.seriesMaster.signUpMaxParticipants ?? null) : null,
+			...(masterOccupancy !== undefined ? { signUpOccupancy: masterOccupancy } : {}),
 			startDateTime: toIsoSafe(event.seriesMaster.startDateTime),
 			endDateTime: toIsoSafe(event.seriesMaster.endDateTime),
 			isPublic: true,
@@ -575,6 +594,18 @@ export function sanitizePublicEvent(event: any): any | null {
 		signUpMode: event.signUpMode ?? 'off',
 		signUpClosureDate: event.signUpMode === 'required' ? toIsoSafe(event.signUpClosureDate) : null,
 		signUpRecurrence: event.signUpMode === 'required' ? (event.signUpRecurrence ?? null) : null,
+		signUpLimitEnabled:
+			(event.signUpMode === 'recommended' || event.signUpMode === 'required') &&
+			Boolean(event.signUpLimitEnabled),
+		signUpMaxParticipants:
+			(event.signUpMode === 'recommended' || event.signUpMode === 'required') &&
+			Boolean(event.signUpLimitEnabled)
+				? (event.signUpMaxParticipants ?? null)
+				: null,
+		...((event.signUpMode === 'recommended' || event.signUpMode === 'required') &&
+		Boolean(event.signUpLimitEnabled)
+			? { signUpOccupancy: computeEventContactsHeadcount(event) }
+			: {}),
 		signUpContact: null,
 		resolvedSignUpContact,
 		heroImage: event.heroImage ?? null,

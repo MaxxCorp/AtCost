@@ -1,4 +1,4 @@
-import { parseSignUpClosureDate } from '#lib/utils/event-signup.js';
+import { parseBoolFlag, parsePositiveCapacity, parseSignUpClosureDate } from '#lib/utils/event-signup.js';
 import { computeOccurrenceSignUpClosureDate } from './recurrence.js';
 
 export interface VirtualInstanceDiffInput {
@@ -22,6 +22,9 @@ export interface VirtualInstanceDiffInput {
 		signUpClosureDate?: Date | string | null;
 		signUpContactId?: string | null;
 		signUpContactOverridden?: boolean | null;
+		signUpLimitEnabled?: boolean | null;
+		signUpMaxParticipants?: number | null;
+		signUpMaxParticipantsOverridden?: boolean | null;
 		prepMinutes?: number | null;
 		teardownMinutes?: number | null;
 		startDateTime?: Date | string | null;
@@ -48,6 +51,9 @@ export interface VirtualInstanceDiffInput {
 		signUpClosureDate?: Date | string | null;
 		signUpContactId?: string | null;
 		signUpContactOverridden?: boolean | string | null;
+		signUpLimitEnabled?: boolean | string | null;
+		signUpMaxParticipants?: number | string | null;
+		signUpMaxParticipantsOverridden?: boolean | string | null;
 		prepMinutes?: number | string | null;
 		teardownMinutes?: number | string | null;
 		reminders?: any;
@@ -123,6 +129,13 @@ export function hasVirtualInstanceChanged(input: VirtualInstanceDiffInput): bool
 		const subOverridden = submitted.signUpContactOverridden === true || submitted.signUpContactOverridden === 'true' || submitted.signUpContactOverridden === 'on';
 		if (subOverridden !== Boolean(master.signUpContactOverridden)) return true;
 	}
+	if (submitted.signUpLimitEnabled !== undefined && parseBoolFlag(submitted.signUpLimitEnabled) !== Boolean(master.signUpLimitEnabled)) return true;
+	if (submitted.signUpMaxParticipants !== undefined) {
+		const subMax = parsePositiveCapacity(submitted.signUpMaxParticipants);
+		const masterMax = parsePositiveCapacity(master.signUpMaxParticipants);
+		if (subMax !== masterMax) return true;
+	}
+	if (submitted.signUpMaxParticipantsOverridden !== undefined && parseBoolFlag(submitted.signUpMaxParticipantsOverridden) !== Boolean(master.signUpMaxParticipantsOverridden)) return true;
 	if (submitted.prepMinutes !== undefined && Number(submitted.prepMinutes || 0) !== Number(master.prepMinutes || 0)) return true;
 	if (submitted.teardownMinutes !== undefined && Number(submitted.teardownMinutes || 0) !== Number(master.teardownMinutes || 0)) return true;
 

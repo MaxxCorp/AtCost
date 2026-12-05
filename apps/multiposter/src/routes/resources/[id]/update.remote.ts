@@ -1,7 +1,11 @@
 import { form, requested } from '$app/server';
-import { db } from '@ac/db';
+import { db, eventResource } from '@ac/db';
 import { resource, resourceRelation, resourceLocation as resourceLocationTable } from '@ac/db';
 import { eq, and } from '@ac/db';
+import { reconcileEventSignUpCapacityIfUnoverridden } from '#lib/server/events/participants.js';
+import { invalidateEvent } from '#lib/server/cache/index.js';
+import { listEvents } from '../../events/list.remote';
+import { readEvent } from '../../events/[id]/read.remote';
 import { listResources } from '../list.remote';
 import { listResourcesWithHierarchy } from '../list-with-hierarchy.remote';
 import { fetchEntityResources } from '../associate.remote';
@@ -141,6 +145,26 @@ export const updateResource = form(updateResourceSchema, async (data) => {
         void listResources({}).refresh();
         void listResourcesWithHierarchy().refresh();
         void listResourcesWithHierarchy({}).refresh();
+
+        // Reconcile un-overridden self-signup capacities on events using this resource
+        const linkedEventRows = await db
+            .select({ eventId: eventResource.eventId })
+            .from(eventResource)
+            .where(eq(eventResource.resourceId, data.id));
+        const linkedEventIds = Array.from(new Set(linkedEventRows.map((r) => r.eventId).filter(Boolean)));
+        if (linkedEventIds.length > 0) {
+            for (const eid of linkedEventIds) {
+                await reconcileEventSignUpCapacityIfUnoverridden(db, eid);
+                void readEvent(eid).refresh();
+            }
+            await invalidateEvent(linkedEventIds);
+            try {
+                await requested(listEvents, 20).refreshAll();
+            } catch { /* ignore */ }
+            void listEvents().refresh();
+            void listEvents({}).refresh();
+        }
+
         await syncService.syncResourceConfigChange(user.id, data.id);
 
         console.log('--- updateResource SUCCESS ---');

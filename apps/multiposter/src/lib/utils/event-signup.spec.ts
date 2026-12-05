@@ -11,7 +11,11 @@ import {
 	findDefaultKontaktContact,
 	isKontaktRoleName,
 	formatSignUpClosureDateShort,
-	formatKioskSignUpCompact
+	formatKioskSignUpCompact,
+	parsePositiveCapacity,
+	resolveDefaultSignUpCapacity,
+	computeEventContactsHeadcount,
+	isEventSignUpClosed
 } from './event-signup';
 
 describe('event-signup utilities', () => {
@@ -92,7 +96,46 @@ describe('event-signup utilities', () => {
 				signUpClosureDate: null,
 				signUpRecurrence: null,
 				signUpContactId: null,
-				signUpContactOverridden: false
+				signUpContactOverridden: false,
+				signUpLimitEnabled: false,
+				signUpMaxParticipants: null,
+				signUpMaxParticipantsOverridden: false
+			});
+
+			expect(
+				extractSignUpFields({
+					signUpMode: 'recommended',
+					signUpLimitEnabled: 'true',
+					signUpMaxParticipants: '25',
+					signUpMaxParticipantsOverridden: 'true'
+				})
+			).toEqual({
+				signUpMode: 'recommended',
+				signUpClosureDate: null,
+				signUpRecurrence: null,
+				signUpContactId: null,
+				signUpContactOverridden: false,
+				signUpLimitEnabled: true,
+				signUpMaxParticipants: 25,
+				signUpMaxParticipantsOverridden: true
+			});
+
+			expect(
+				extractSignUpFields({
+					signUpMode: 'off',
+					signUpLimitEnabled: true,
+					signUpMaxParticipants: 25,
+					signUpMaxParticipantsOverridden: true
+				})
+			).toEqual({
+				signUpMode: 'off',
+				signUpClosureDate: null,
+				signUpRecurrence: null,
+				signUpContactId: null,
+				signUpContactOverridden: false,
+				signUpLimitEnabled: false,
+				signUpMaxParticipants: null,
+				signUpMaxParticipantsOverridden: false
 			});
 		});
 
@@ -382,6 +425,121 @@ describe('event-signup utilities', () => {
 					}
 				)
 			).toBe('Anmeldung bis wöchentl. Mo 12:00 über +49(0)305405659');
+		});
+
+		it('shows full label on required and recommended events when capacity is reached', () => {
+			const fullLabels = {
+				...labels,
+				full: (current: number, max: number) => `Ausgebucht (${current}/${max})`
+			};
+
+			expect(
+				formatKioskSignUpCompact(
+					{
+						signUpMode: 'recommended',
+						signUpLimitEnabled: true,
+						signUpMaxParticipants: 10,
+						signUpOccupancy: 8
+					},
+					fullLabels,
+					'de'
+				)
+			).toBe('');
+
+			expect(
+				formatKioskSignUpCompact(
+					{
+						signUpMode: 'recommended',
+						signUpLimitEnabled: true,
+						signUpMaxParticipants: 10,
+						signUpOccupancy: 10
+					},
+					fullLabels,
+					'de'
+				)
+			).toBe('Ausgebucht (10/10)');
+
+			expect(
+				formatKioskSignUpCompact(
+					{
+						signUpMode: 'required',
+						signUpLimitEnabled: true,
+						signUpMaxParticipants: 10,
+						signUpOccupancy: 11,
+						resolvedSignUpContact: { phone: '+49(0)305405659' }
+					},
+					fullLabels,
+					'de'
+				)
+			).toBe('Ausgebucht (11/10) (+49(0)305405659)');
+		});
+	});
+
+	describe('self-signup capacity helpers', () => {
+		it('parses positive capacities and prioritizes rooms over locations while ignoring equipment', () => {
+			expect(parsePositiveCapacity(40)).toBe(40);
+			expect(parsePositiveCapacity('50 people')).toBe(50);
+			expect(parsePositiveCapacity('max 120 Pers.')).toBe(120);
+			expect(parsePositiveCapacity(0)).toBeNull();
+			expect(parsePositiveCapacity('-10')).toBeNull();
+			expect(parsePositiveCapacity('unknown')).toBeNull();
+
+			// Room maxOccupancy takes strict priority over location capacity; equipment is ignored
+			expect(
+				resolveDefaultSignUpCapacity(
+					[
+						{ type: 'equipment', maxOccupancy: 99 },
+						{ type: 'room', maxOccupancy: 15 },
+						{ type: 'room', maxOccupancy: 20 }
+					],
+					[{ capacity: '200 people' }]
+				)
+			).toEqual({ capacity: 35, source: 'rooms' });
+
+			// Falls back to locations sum when no room resources have positive maxOccupancy
+			expect(
+				resolveDefaultSignUpCapacity(
+					[{ type: 'equipment', maxOccupancy: 50 }],
+					[{ capacity: '30 seats' }, { capacity: '20' }]
+				)
+			).toEqual({ capacity: 50, source: 'locations' });
+
+			expect(resolveDefaultSignUpCapacity([], [{ capacity: '' }])).toEqual({
+				capacity: null,
+				source: null
+			});
+		});
+
+		it('computes contacts headcount using partySize and closes signup when max occupancy is reached', () => {
+			const occ = computeEventContactsHeadcount({
+				contacts: [
+					{ id: 'c1', partySize: 3, participationStatus: 'accepted' },
+					{ id: 'c2', partySize: 4, participationStatus: 'declined' },
+					{ id: 'c3', partySize: 2, participationStatus: 'needsAction' }
+				]
+			});
+			expect(occ).toBe(5);
+
+			expect(
+				isEventSignUpClosed({
+					signUpMode: 'recommended',
+					signUpLimitEnabled: true,
+					signUpMaxParticipants: 5,
+					contacts: [
+						{ id: 'c1', partySize: 3, participationStatus: 'accepted' },
+						{ id: 'c2', partySize: 2, participationStatus: 'accepted' }
+					]
+				})
+			).toBe(true);
+
+			expect(
+				isEventSignUpClosed({
+					signUpMode: 'recommended',
+					signUpLimitEnabled: true,
+					signUpMaxParticipants: 6,
+					contacts: [{ id: 'c1', partySize: 5, participationStatus: 'accepted' }]
+				})
+			).toBe(false);
 		});
 	});
 });

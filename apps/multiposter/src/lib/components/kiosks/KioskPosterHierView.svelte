@@ -65,7 +65,11 @@
 	} from './ci/types.js';
 	import { uploadMedia } from '../../../routes/cms/media/create.remote';
 	import { formatRecurrenceText } from '#lib/utils/format-recurrence.js';
-	import { getKioskSignUpText } from '#lib/utils/kiosk-signup.js';
+	import { getKioskSignUpText, isKioskEventSignUpClosed } from '#lib/utils/kiosk-signup.js';
+	import {
+		resolveEffectiveSignUpMaxParticipants,
+		computeEventContactsHeadcount
+	} from '#lib/utils/event-signup.js';
 	import { formatTicketPrice, isEventFree } from '#lib/utils/format-ticket-price.js';
 	import { getEventRooms } from '#lib/utils/format-rooms.js';
 	import { isNonSeriesEvent } from '#lib/utils/event-series.js';
@@ -1437,12 +1441,18 @@
 											{@const compactSignUp = isEvt
 												? getKioskSignUpText(item as any, { showQrCode: showEventQr })
 												: ''}
-											{#if (rawDesc && rawDesc.trim()) || compactSignUp}
+											{@const signUpClosed = isEvt ? isKioskEventSignUpClosed(item as any) : false}
+											{@const signUpMax = isEvt ? resolveEffectiveSignUpMaxParticipants(item as any) : null}
+											{@const signUpOcc = isEvt ? computeEventContactsHeadcount(item as any) : 0}
+											{#if (rawDesc && rawDesc.trim()) || compactSignUp || (signUpMax !== null && !signUpClosed)}
 												<div
 													class="mt-0.5 text-[#222222]/85 leading-relaxed {itemPercentages[item.id] === undefined && descriptionStyle === 'short' ? (wrapAroundQr ? 'max-h-[3.25em] overflow-clip' : 'line-clamp-2') : ''} text-[10px]"
 												>
 													{#if compactSignUp}
-														<span class="font-bold text-[#da5096] mr-1">{compactSignUp}.</span>
+														<span class="font-bold mr-1 {signUpClosed ? 'text-red-700' : 'text-[#da5096]'}">{compactSignUp}.</span>
+													{/if}
+													{#if signUpMax !== null && !signUpClosed}
+														<span class="font-semibold text-[#29235c] mr-1">({m.sign_up_capacity_status({ current: String(signUpOcc), max: String(signUpMax) })})</span>
 													{/if}
 													{#if rawDesc && rawDesc.trim()}
 														<span class="rich-description [&>p:first-child]:inline [&>p]:mb-0">
@@ -1455,13 +1465,35 @@
 											{/if}
 										{/if}
 
-										{#if visibleComponents.tags && (item as any).tags && (item as any).tags.length > 0}
-											<div class="mt-0.5 flex flex-wrap gap-1">
-												{#each (item as any).tags as t, tIdx (typeof t === 'string' ? `${t}_${tIdx}` : t.id || t.name || tIdx)}
-													<span class="text-[8.5px] px-1 py-0.2 bg-[#edeff4] text-[#29235c] rounded">
-														#{typeof t === 'string' ? t : t.name || t.tag?.name}
-													</span>
-												{/each}
+										{#if (visibleComponents.tags && (item as any).tags && (item as any).tags.length > 0) || (!(visibleComponents.descriptions && descriptionStyle !== 'none') && isEvt && (getKioskSignUpText(item as any, { showQrCode: showEventQr }) || resolveEffectiveSignUpMaxParticipants(item as any) !== null))}
+											<div class="mt-0.5 flex flex-wrap gap-1 items-center">
+												{#if !(visibleComponents.descriptions && descriptionStyle !== 'none') && isEvt}
+													{@const compactSignUp = getKioskSignUpText(item as any, { showQrCode: showEventQr })}
+													{@const signUpClosed = isKioskEventSignUpClosed(item as any)}
+													{@const signUpMax = resolveEffectiveSignUpMaxParticipants(item as any)}
+													{@const signUpOcc = computeEventContactsHeadcount(item as any)}
+													{#if compactSignUp}
+														<span
+															class="inline-block px-1 py-0.5 rounded border text-[8px] font-bold {signUpClosed
+																? 'bg-red-50 text-red-700 border-red-200'
+																: 'bg-[#edeff4] text-[#da5096] border-[#da5096]/30'}"
+														>
+															{compactSignUp}
+														</span>
+													{/if}
+													{#if signUpMax !== null && !signUpClosed}
+														<span class="inline-block px-1 py-0.5 rounded bg-[#e3f0ea] text-[#29235c] border border-[#40b28f]/40 text-[8px] font-semibold">
+															{m.sign_up_capacity_status({ current: String(signUpOcc), max: String(signUpMax) })}
+														</span>
+													{/if}
+												{/if}
+												{#if visibleComponents.tags && (item as any).tags && (item as any).tags.length > 0}
+													{#each (item as any).tags as t, tIdx (typeof t === 'string' ? `${t}_${tIdx}` : t.id || t.name || tIdx)}
+														<span class="text-[8.5px] px-1 py-0.2 bg-[#edeff4] text-[#29235c] rounded">
+															#{typeof t === 'string' ? t : t.name || t.tag?.name}
+														</span>
+													{/each}
+												{/if}
 											</div>
 										{/if}
 									</div>

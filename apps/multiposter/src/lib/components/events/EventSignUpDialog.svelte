@@ -5,7 +5,15 @@
 	import * as m from "#lib/paraglide/messages.js";
 	import { getLocale } from "#lib/paraglide/runtime.js";
 	import { toast } from "svelte-sonner";
-	import { isSignUpClosed, formatSignUpClosureDateDisplay } from "#lib/utils/event-signup.js";
+	import {
+		isSignUpClosed,
+		isEventSignUpClosed,
+		formatSignUpClosureDateDisplay,
+		resolveEffectiveSignUpMaxParticipants,
+		computeEventContactsHeadcount,
+		isSignUpOccupancyReached,
+		getSignUpRemainingSpots,
+	} from "#lib/utils/event-signup.js";
 	import { isOccurrenceUpcoming, type SeriesOccurrenceItem } from "#lib/utils/event-series.js";
 	import {
 		formatDateWeekday,
@@ -46,6 +54,11 @@
 		resolvedSignUpContact?: { id?: string | null; name: string; email?: string; phone?: string } | null;
 		locations?: Array<{ id?: string; name: string }>;
 		occurrences?: SeriesOccurrenceItem[];
+		signUpLimitEnabled?: boolean;
+		signUpMaxParticipants?: number | null;
+		signUpOccupancy?: number | null;
+		contacts?: any[];
+		initialTab?: "new" | "lookup";
 		onSuccess?: (submittedEventId?: string) => void;
 	}
 
@@ -59,6 +72,11 @@
 		resolvedSignUpContact = null,
 		locations = [],
 		occurrences = [],
+		signUpLimitEnabled = false,
+		signUpMaxParticipants = null,
+		signUpOccupancy = null,
+		contacts = [],
+		initialTab = "new",
 		onSuccess,
 	}: Props = $props();
 
@@ -80,14 +98,54 @@
 			: locations
 	);
 
-	const isClosed = $derived(isSignUpClosed(signUpMode, activeClosureDate));
+	const activeLimitEnabled = $derived(
+		activeOccurrence
+			? Boolean(activeOccurrence.signUpLimitEnabled ?? signUpLimitEnabled)
+			: Boolean(signUpLimitEnabled)
+	);
+	const activeMaxParticipants = $derived(
+		activeOccurrence
+			? (activeOccurrence.signUpMaxParticipants ?? signUpMaxParticipants ?? null)
+			: (signUpMaxParticipants ?? null)
+	);
+	const activeOccupancy = $derived(
+		activeOccurrence
+			? typeof activeOccurrence.signUpOccupancy === "number"
+				? activeOccurrence.signUpOccupancy
+				: computeEventContactsHeadcount({ contacts: activeOccurrence.contacts ?? [] })
+			: typeof signUpOccupancy === "number"
+				? signUpOccupancy
+				: computeEventContactsHeadcount({ contacts })
+	);
+	const effectiveMax = $derived(
+		resolveEffectiveSignUpMaxParticipants({
+			signUpMode,
+			signUpLimitEnabled: activeLimitEnabled,
+			signUpMaxParticipants: activeMaxParticipants,
+		})
+	);
+	const remainingSpots = $derived(getSignUpRemainingSpots(activeOccupancy, effectiveMax));
+	const isCapacityFull = $derived(isSignUpOccupancyReached(activeOccupancy, effectiveMax));
+	const isDateClosed = $derived(isSignUpClosed(signUpMode, activeClosureDate));
+	const isClosed = $derived(isDateClosed || isCapacityFull);
 	const formattedClosureDate = $derived(
 		signUpMode === "required"
 			? formatSignUpClosureDateDisplay(activeClosureDate, getLocale())
 			: ""
 	);
 
-	let activeTab = $state<"new" | "lookup">("new");
+	let tabOverride = $state<"new" | "lookup" | null>(null);
+	const activeTab = $derived<"new" | "lookup">(
+		tabOverride ?? (initialTab === "lookup" ? "lookup" : "new")
+	);
+	let existingReservationPartySize = $state<number>(0);
+	const maxAllowedPartySizeForUser = $derived.by(() => {
+		if (effectiveMax === null) return 100;
+		if (existingContactId) {
+			return Math.max(1, (remainingSpots ?? 0) + existingReservationPartySize);
+		}
+		return Math.max(1, remainingSpots ?? 1);
+	});
 	let lookupEmail = $state("");
 	let lookupPhone = $state("");
 	let lookupLoading = $state(false);
@@ -144,8 +202,15 @@
 					o.id !== activeEventId &&
 					isOccurrenceUpcoming(o, nowMs) &&
 					o.status !== "cancelled" &&
-					(signUpMode !== "required" ||
-						!isSignUpClosed(signUpMode, o.signUpClosureDate ?? null, nowDate))
+					!isEventSignUpClosed(
+						{
+							...o,
+							signUpMode,
+							signUpLimitEnabled: o.signUpLimitEnabled ?? signUpLimitEnabled,
+							signUpMaxParticipants: o.signUpMaxParticipants ?? signUpMaxParticipants,
+						},
+						nowDate
+					)
 			) ?? null
 		);
 	});
@@ -153,6 +218,7 @@
 	function selectOccurrence(occId: string) {
 		selectedOccurrenceId = occId === eventId ? null : occId;
 		existingContactId = undefined;
+		existingReservationPartySize = 0;
 		lookupVerifiedEmail = undefined;
 		lookupVerifiedPhone = undefined;
 		lookupNotFound = false;
@@ -161,7 +227,8 @@
 
 	function resetForm() {
 		selectedOccurrenceId = null;
-		activeTab = "new";
+		tabOverride = null;
+		existingReservationPartySize = 0;
 		lookupEmail = "";
 		lookupPhone = "";
 		lookupNotFound = false;
@@ -251,6 +318,7 @@
 			emails = r.emails.length > 0 ? r.emails : [""];
 			phones = r.phones.length > 0 ? r.phones : [""];
 			partySize = Math.max(1, r.partySize || 1);
+			existingReservationPartySize = Math.max(1, r.partySize || 1);
 			notifyOnChanges = Boolean(r.notifyOnChanges);
 			subscribeLocationNewsletter = Boolean(r.subscribeLocationNewsletter);
 			toast.success(
@@ -285,6 +353,21 @@
 			formError =
 				m.email_required_for_notifications?.() ||
 				"Please provide at least one valid email address to receive event updates or location newsletters.";
+			return;
+		}
+
+		if (!existingContactId && isClosed && effectiveMax !== null && isCapacityFull) {
+			formError = m.sign_up_full_error({ max: String(effectiveMax) });
+			return;
+		}
+
+		const requestedPartySize = Math.max(1, Math.trunc(Number(partySize) || 1));
+		if (effectiveMax !== null && requestedPartySize > maxAllowedPartySizeForUser) {
+			formError = m.sign_up_party_exceeds_capacity({
+				remaining: String(maxAllowedPartySizeForUser),
+				current: String(activeOccupancy),
+				max: String(effectiveMax),
+			});
 			return;
 		}
 
@@ -412,9 +495,12 @@
 					{#each selectableOccurrences as occ (occ.id)}
 						{@const isSelected = occ.id === activeEventId}
 						{@const isCancelled = occ.status === "cancelled"}
-						{@const occClosed =
-							signUpMode === "required" &&
-							isSignUpClosed(signUpMode, occ.signUpClosureDate ?? null)}
+						{@const occClosed = isEventSignUpClosed({
+							...occ,
+							signUpMode,
+							signUpLimitEnabled: occ.signUpLimitEnabled ?? signUpLimitEnabled,
+							signUpMaxParticipants: occ.signUpMaxParticipants ?? signUpMaxParticipants,
+						})}
 						<button
 							type="button"
 							disabled={isCancelled}
@@ -449,12 +535,23 @@
 			{/if}
 
 			{#if signUpMode === "required" && formattedClosureDate}
-				<div class="flex items-center gap-2 text-xs rounded-lg p-2.5 border {isClosed ? 'bg-red-50 border-red-200 text-red-800' : 'bg-amber-50 border-amber-200 text-amber-800'}">
+				<div class="flex items-center gap-2 text-xs rounded-lg p-2.5 border {isDateClosed ? 'bg-red-50 border-red-200 text-red-800' : 'bg-amber-50 border-amber-200 text-amber-800'}">
 					<Calendar class="w-4 h-4 shrink-0" />
 					<span class="font-medium">
-						{isClosed
+						{isDateClosed
 							? m.sign_up_closed_on({ date: formattedClosureDate })
 							: m.sign_up_closes_on({ date: formattedClosureDate })}
+					</span>
+				</div>
+			{/if}
+
+			{#if effectiveMax !== null}
+				<div class="flex items-center gap-2 text-xs rounded-lg p-2.5 border {isCapacityFull ? 'bg-red-50 border-red-200 text-red-800' : 'bg-blue-50 border-blue-200 text-blue-800'}">
+					<Users class="w-4 h-4 shrink-0" />
+					<span class="font-medium">
+						{isCapacityFull
+							? m.sign_up_full_closed({ current: String(activeOccupancy), max: String(effectiveMax) })
+							: m.sign_up_spots_remaining({ remaining: String(remainingSpots ?? 0), current: String(activeOccupancy), max: String(effectiveMax) })}
 					</span>
 				</div>
 			{/if}
@@ -466,8 +563,9 @@
 					onclick={() => {
 						if (existingContactId) {
 							resetForm();
+							tabOverride = "new";
 						} else {
-							activeTab = "new";
+							tabOverride = "new";
 							lookupNotFound = false;
 							formError = null;
 						}
@@ -481,7 +579,7 @@
 				<button
 					type="button"
 					onclick={() => {
-						activeTab = "lookup";
+						tabOverride = "lookup";
 						lookupNotFound = false;
 						formError = null;
 					}}
@@ -561,8 +659,14 @@
 					<div class="flex items-start gap-2.5 text-sm text-red-800 bg-red-50 border border-red-200 rounded-xl p-4">
 						<AlertCircle class="w-5 h-5 shrink-0 mt-0.5 text-red-600" />
 						<div class="space-y-1">
-							<p class="font-semibold">{m.sign_up_closed_notice()}</p>
-							{#if formattedClosureDate}
+							{#if isCapacityFull && effectiveMax !== null}
+								<p class="font-semibold">
+									{m.sign_up_full_closed({ current: String(activeOccupancy), max: String(effectiveMax) })}
+								</p>
+							{:else}
+								<p class="font-semibold">{m.sign_up_closed_notice()}</p>
+							{/if}
+							{#if isDateClosed && formattedClosureDate}
 								<p class="text-xs text-red-700">{m.sign_up_closed_on({ date: formattedClosureDate })}</p>
 							{/if}
 						</div>
@@ -640,7 +744,7 @@
 								id="signup-party-size"
 								type="number"
 								min="1"
-								max="100"
+								max={maxAllowedPartySizeForUser}
 								bind:value={partySize}
 								class="w-24 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-semibold text-center bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
 							/>

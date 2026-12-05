@@ -7,6 +7,7 @@ import { getAuthenticatedUser, ensureAccess } from '#lib/server/authorization.js
 import { resourceAssociationSchema, getResourceAssociationsSchema } from '@ac/validations';
 import { addAssociation as dbAddAssociation, removeAssociation as dbRemoveAssociation } from '#lib/server/associations.js';
 import { resolveEventIdForAssociations } from '#lib/server/events/exceptions.js';
+import { reconcileEventSignUpCapacityIfUnoverridden } from '#lib/server/events/participants.js';
 import { commitEventChange } from '#lib/server/events/sync-commit.js';
 import { syncService } from '#lib/server/sync/service.js';
 
@@ -41,6 +42,7 @@ export const addResourceAssociation = command(resourceAssociationSchema, async (
     });
     
     if (type === 'event') {
+        await reconcileEventSignUpCapacityIfUnoverridden(db, resolvedEntityId);
         if (user?.id) {
             await syncService.syncResourceAssociationsChange(user.id, resolvedEntityId, resourceId, 'link');
         }
@@ -81,6 +83,7 @@ export const removeResourceAssociation = command(resourceAssociationSchema, asyn
     });
     
     if (type === 'event') {
+        await reconcileEventSignUpCapacityIfUnoverridden(db, resolvedEntityId);
         if (user?.id) {
             await syncService.syncResourceAssociationsChange(user.id, resolvedEntityId, resourceId, 'unlink');
         }

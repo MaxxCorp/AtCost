@@ -1,5 +1,5 @@
 import type { Event, Announcement } from "@ac/validations";
-import { isSignUpClosed } from "./event-signup.js";
+import { isEventSignUpClosed } from "./event-signup.js";
 
 /**
  * Checks if an event or item belongs to a recurring series.
@@ -349,8 +349,10 @@ export function resolveDefaultSeriesOccurrence(
         (occ) =>
             isOccurrenceUpcoming(occ, nowMs) &&
             occ.status !== "cancelled" &&
-            (effectiveSignUpMode !== "required" ||
-                !isSignUpClosed("required", occ.signUpClosureDate ?? null, nowDate)),
+            !isEventSignUpClosed(
+                { ...occ, signUpMode: occ.signUpMode ?? effectiveSignUpMode },
+                nowDate,
+            ),
     );
     if (openUpcoming) return openUpcoming;
 

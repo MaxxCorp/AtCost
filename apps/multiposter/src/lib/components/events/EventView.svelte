@@ -22,8 +22,13 @@
     import { getEventRooms } from "#lib/utils/format-rooms.js";
     import { getVisibleEventLocations, getAdditionalSeriesLocations, getEventLocationNames } from "#lib/utils/event-locations.js";
     import { isMultiDayEvent, getEventDurationDays, formatFriendlyEventTime } from '#lib/utils/format-event-date.js';
-    import { isSignUpClosed } from '#lib/utils/event-signup.js';
-    import { getKioskSignUpText } from '#lib/utils/kiosk-signup.js';
+    import {
+        computeEventContactsHeadcount,
+        getSignUpRemainingSpots,
+        isSignUpOccupancyReached,
+        resolveEffectiveSignUpMaxParticipants,
+    } from '#lib/utils/event-signup.js';
+    import { getKioskSignUpText, isKioskEventSignUpClosed } from '#lib/utils/kiosk-signup.js';
     import {
         formatDateWeekday,
         formatDateDay,
@@ -151,7 +156,9 @@
     const hasLocations = $derived(displayLocations.length > 0 || additionalSeriesLocations.length > 0 || getEventRooms(event).length > 0);
     const hasMeta = $derived(hasLocations || hasContact);
     const hasQr = $derived(Boolean((event as any).qrCodeDataUrl || event.qrCodePath));
-    const hasDetails = $derived(Boolean(displayTicketPrice || event.signUpMode === 'required' || (event as any).categoryBerlinDotDe || (((event as any).inclusivityInformation) && (event as any).inclusivityInformation.length > 0)));
+    const effectiveSignUpMax = $derived(resolveEffectiveSignUpMaxParticipants(event));
+    const signUpClosed = $derived(isKioskEventSignUpClosed(event));
+    const hasDetails = $derived(Boolean(displayTicketPrice || event.signUpMode === 'required' || (event.signUpMode === 'recommended' && effectiveSignUpMax !== null) || (event as any).categoryBerlinDotDe || (((event as any).inclusivityInformation) && (event as any).inclusivityInformation.length > 0)));
     const hasSidebar = $derived(hasQr || hasDetails);
     const hasPrimaryColumn = $derived(hasDescription || isCompressedSeries);
     const activeColumnCount = $derived((hasPrimaryColumn ? 1 : 0) + (hasMeta ? 1 : 0) + (hasSidebar ? 1 : 0));
@@ -421,6 +428,11 @@
                     {/if}
                 {/if}
             </div>
+            {#if signUpClosed}
+                <p class="text-sm sm:text-base font-bold text-red-700 mb-1">
+                    {m.kiosk_sign_up_closed()}
+                </p>
+            {/if}
             <p class="text-sm sm:text-base lg:text-lg text-slate-600 font-semibold">
                 {m.scan_for_details()}
             </p>
@@ -444,13 +456,24 @@
                     </div>
                 {/if}
 
-                {#if event.signUpMode === 'required'}
+                {#if event.signUpMode === 'required' || (event.signUpMode === 'recommended' && effectiveSignUpMax !== null)}
                     {@const compactSignUp = getKioskSignUpText(event, { showQrCode: hasQr })}
-                    {@const signUpClosed = isSignUpClosed(event.signUpMode, event.signUpClosureDate)}
-                    {#if compactSignUp}
+                    {@const signUpOcc = computeEventContactsHeadcount(event)}
+                    {@const signUpFull = isSignUpOccupancyReached(signUpOcc, effectiveSignUpMax)}
+                    {@const remainingSpots = getSignUpRemainingSpots(signUpOcc, effectiveSignUpMax)}
+                    {#if compactSignUp || (effectiveSignUpMax !== null && !signUpFull)}
                         <div class="flex items-start gap-2.5 {signUpClosed ? 'text-red-700 font-semibold' : 'text-indigo-900'}">
                             <UserPlus class="w-5 h-5 opacity-75 shrink-0 mt-0.5" />
-                            <span class="font-medium">{compactSignUp}</span>
+                            <div class="flex flex-wrap items-center gap-2">
+                                {#if compactSignUp}
+                                    <span class={signUpClosed ? 'font-semibold' : 'font-medium'}>{compactSignUp}</span>
+                                {/if}
+                                {#if effectiveSignUpMax !== null && !signUpFull}
+                                    <span class="bg-white/80 text-indigo-950 px-2.5 py-0.5 rounded-lg border border-indigo-200/80 text-xs sm:text-sm font-semibold">
+                                        {m.sign_up_spots_remaining({ remaining: String(remainingSpots ?? 0), current: String(signUpOcc), max: String(effectiveSignUpMax) })}
+                                    </span>
+                                {/if}
+                            </div>
                         </div>
                     {/if}
                 {/if}

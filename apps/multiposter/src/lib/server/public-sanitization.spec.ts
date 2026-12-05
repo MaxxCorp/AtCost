@@ -499,6 +499,33 @@ describe('Centralized Public Sanitization', () => {
 			expect(recEvent.signUpClosureDate).toBeNull();
 			expect(recEvent.signUpRecurrence).toBeNull();
 			expect(recEvent.resolvedSignUpContact).toBeNull();
+			expect(recEvent.signUpLimitEnabled).toBe(false);
+			expect(recEvent.signUpMaxParticipants).toBeNull();
+			expect(recEvent.signUpOccupancy).toBeUndefined();
+		});
+
+		it('exposes signUpOccupancy and capacity limits only when signUpLimitEnabled is enabled while keeping participantsCount hidden', () => {
+			const limitedEvent = sanitizePublicEvent({
+				id: 'evt-cap',
+				summary: 'Limited Event',
+				isPublic: true,
+				status: 'confirmed',
+				participantsCount: 99,
+				signUpMode: 'recommended',
+				signUpLimitEnabled: true,
+				signUpMaxParticipants: 20,
+				contacts: [
+					{ id: 'c1', partySize: 4, participationStatus: 'accepted' },
+					{ id: 'c2', partySize: 3, participationStatus: 'declined' },
+					{ id: 'c3', partySize: 2, participationStatus: 'needsAction' }
+				]
+			})!;
+
+			expect(limitedEvent.signUpLimitEnabled).toBe(true);
+			expect(limitedEvent.signUpMaxParticipants).toBe(20);
+			expect(limitedEvent.signUpOccupancy).toBe(6);
+			expect(limitedEvent.participantsCount).toBeUndefined();
+			expect(limitedEvent.contacts).toEqual([]);
 		});
 
 		it('sanitizes multiple public locations on event, seriesMaster, and series instances while stripping private ones', () => {

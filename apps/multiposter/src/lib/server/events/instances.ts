@@ -1,5 +1,6 @@
 import { db, event, recurringSeries, inArray, eq, asc } from '@ac/db';
 import { doesOccurrenceOverlapRange } from '#lib/utils/event-series.js';
+import { computeEventContactsHeadcount } from '#lib/utils/event-signup.js';
 import { expandRecurrence, expandRecurrenceFrom, expandRecurrenceRange, createSignUpClosureResolver } from './recurrence';
 
 export interface SeriesInstanceItem {
@@ -7,7 +8,12 @@ export interface SeriesInstanceItem {
 	summary?: string | null;
 	startDateTime: string | null;
 	endDateTime: string | null;
+	signUpMode?: string | null;
 	signUpClosureDate?: string | null;
+	signUpLimitEnabled?: boolean;
+	signUpMaxParticipants?: number | null;
+	signUpMaxParticipantsOverridden?: boolean;
+	signUpOccupancy?: number;
 	status?: string | null;
 	isPublic?: boolean;
 	locations?: any[];
@@ -27,6 +33,10 @@ export interface SeriesMasterSummary {
 	signUpMode?: string | null;
 	signUpClosureDate?: string | null;
 	signUpRecurrence?: string[] | null;
+	signUpLimitEnabled?: boolean;
+	signUpMaxParticipants?: number | null;
+	signUpMaxParticipantsOverridden?: boolean;
+	signUpOccupancy?: number;
 	isPublic?: boolean;
 	locations?: any[];
 	locationIds?: string[];
@@ -89,6 +99,7 @@ export async function getSeriesInstances(
 		with: {
 			locations: { with: { location: true } },
 			resources: { with: { resource: { with: { location: true } } } },
+			contacts: { columns: { contactId: true, partySize: true, participationStatus: true } },
 		},
 		orderBy: [asc(event.startDateTime)],
 	});
@@ -105,7 +116,12 @@ export async function getSeriesInstances(
 			summary: inst.summary,
 			startDateTime: toIsoSafe(inst.startDateTime),
 			endDateTime: toIsoSafe(inst.endDateTime),
+			signUpMode: inst.signUpMode ?? master.signUpMode ?? 'off',
 			signUpClosureDate: toIsoSafe(inst.signUpClosureDate),
+			signUpLimitEnabled: Boolean(inst.signUpLimitEnabled),
+			signUpMaxParticipants: inst.signUpMaxParticipants ?? null,
+			signUpMaxParticipantsOverridden: Boolean(inst.signUpMaxParticipantsOverridden),
+			signUpOccupancy: computeEventContactsHeadcount(inst),
 			status: inst.status,
 			isPublic: Boolean(inst.isPublic),
 			...(locs !== undefined
@@ -179,7 +195,15 @@ export async function getSeriesInstances(
 					summary: master.summary,
 					startDateTime: p.date.toISOString(),
 					endDateTime: p.end ? p.end.toISOString() : null,
+					signUpMode: master.signUpMode ?? 'off',
 					signUpClosureDate: toIsoSafe(resolveClosureDate(p.date)),
+					signUpLimitEnabled: Boolean((master as any).signUpLimitEnabled),
+					signUpMaxParticipants: (master as any).signUpMaxParticipants ?? null,
+					signUpMaxParticipantsOverridden: Boolean((master as any).signUpMaxParticipantsOverridden),
+					signUpOccupancy:
+						typeof (master as any).signUpOccupancy === 'number'
+							? (master as any).signUpOccupancy
+							: computeEventContactsHeadcount(master as any),
 					status: master.status || 'confirmed',
 					isPublic: master.isPublic !== false,
 				});
@@ -228,6 +252,7 @@ export async function populateSeriesInstances(
 		with: {
 			locations: { with: { location: true } },
 			resources: { with: { resource: { with: { location: true } } } },
+			contacts: { columns: { contactId: true, partySize: true, participationStatus: true } },
 		},
 		orderBy: [asc(event.startDateTime)],
 	});
@@ -277,7 +302,12 @@ export async function populateSeriesInstances(
 				summary: inst.summary,
 				startDateTime: toIsoSafe(inst.startDateTime),
 				endDateTime: toIsoSafe(inst.endDateTime),
+				signUpMode: inst.signUpMode ?? master.signUpMode ?? 'off',
 				signUpClosureDate: toIsoSafe(inst.signUpClosureDate),
+				signUpLimitEnabled: Boolean(inst.signUpLimitEnabled),
+				signUpMaxParticipants: inst.signUpMaxParticipants ?? null,
+				signUpMaxParticipantsOverridden: Boolean(inst.signUpMaxParticipantsOverridden),
+				signUpOccupancy: computeEventContactsHeadcount(inst),
 				status: inst.status,
 				isPublic: Boolean(inst.isPublic),
 				...(!hydrated?.locations && locs !== undefined
@@ -407,7 +437,15 @@ export async function populateSeriesInstances(
 						summary: master.summary,
 						startDateTime: p.date.toISOString(),
 						endDateTime: p.end ? p.end.toISOString() : null,
+						signUpMode: master.signUpMode ?? 'off',
 						signUpClosureDate: toIsoSafe(resolveClosureDate(p.date)),
+						signUpLimitEnabled: Boolean(master.signUpLimitEnabled),
+						signUpMaxParticipants: master.signUpMaxParticipants ?? null,
+						signUpMaxParticipantsOverridden: Boolean(master.signUpMaxParticipantsOverridden),
+						signUpOccupancy:
+							typeof master.signUpOccupancy === 'number'
+								? master.signUpOccupancy
+								: computeEventContactsHeadcount(master),
 						status: master.status || 'confirmed',
 						isPublic: master.isPublic !== false,
 					});
@@ -430,6 +468,13 @@ export async function populateSeriesInstances(
 			signUpMode: master.signUpMode ?? 'off',
 			signUpClosureDate: toIsoSafe(master.signUpClosureDate),
 			signUpRecurrence: master.signUpRecurrence ?? null,
+			signUpLimitEnabled: Boolean(master.signUpLimitEnabled),
+			signUpMaxParticipants: master.signUpMaxParticipants ?? null,
+			signUpMaxParticipantsOverridden: Boolean(master.signUpMaxParticipantsOverridden),
+			signUpOccupancy:
+				typeof master.signUpOccupancy === 'number'
+					? master.signUpOccupancy
+					: computeEventContactsHeadcount(master),
 			isPublic: master.isPublic !== false,
 			...(Array.isArray(master.locations)
 				? {

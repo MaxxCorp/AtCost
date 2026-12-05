@@ -27,7 +27,8 @@
         Ticket
     } from "@lucide/svelte";
     import { summarizeFlyerItems } from "../../../routes/kiosks/[id]/view/summarize.remote";
-    import { getKioskSignUpText } from "#lib/utils/kiosk-signup.js";
+    import { getKioskSignUpText, isKioskEventSignUpClosed } from "#lib/utils/kiosk-signup.js";
+    import { resolveEffectiveSignUpMaxParticipants, computeEventContactsHeadcount } from "#lib/utils/event-signup.js";
     import type { FlyerItemSummary, FlyerDensity } from "#lib/validations/flyer.js";
     import PrintSettingsModal from "./PrintSettingsModal.svelte";
     import CardLayoutActionBar from "./CardLayoutActionBar.svelte";
@@ -1490,9 +1491,15 @@
                 <!-- Summary (Editable inline) -->
                 {#if showDescriptions && (rawDesc || summary)}
                     {@const compactSignUp = getKioskSignUpText(item as any, { showQrCode: Boolean(showEventQrCodes && eventQr && elementSettings.qrCodes.enabled) })}
+                    {@const signUpClosed = isKioskEventSignUpClosed(item as any)}
+                    {@const signUpMax = resolveEffectiveSignUpMaxParticipants(item as any)}
+                    {@const signUpOcc = computeEventContactsHeadcount(item as any)}
                     <div class="text-[10px] text-slate-600 leading-snug {itemPercentages[item.id] === undefined ? (density === 'compact' ? 'line-clamp-3' : density === 'standard' ? 'line-clamp-5' : 'line-clamp-10') : ''}">
                         {#if compactSignUp}
-                            <span class="font-semibold text-amber-800 mr-1">{compactSignUp}.</span>
+                            <span class="mr-1 {signUpClosed ? 'font-bold text-red-700' : 'font-semibold text-amber-800'}">{compactSignUp}.</span>
+                        {/if}
+                        {#if signUpMax !== null && !signUpClosed}
+                            <span class="font-semibold text-emerald-700 mr-1">({m.sign_up_capacity_status({ current: String(signUpOcc), max: String(signUpMax) })})</span>
                         {/if}
                         <span
                             class="rich-description [&>p:first-child]:inline [&>p]:mb-0 [&>p+p]:mt-0.5 outline-hidden focus:bg-amber-50 focus:p-1 rounded cursor-text"
@@ -1506,13 +1513,21 @@
                 {/if}
 
                 <!-- Tags & Hidden-Description Compact SignUp -->
-                {#if (item.tags && item.tags.length > 0) || (!(showDescriptions && (rawDesc || summary)) && getKioskSignUpText(item as any, { showQrCode: Boolean(showEventQrCodes && eventQr && elementSettings.qrCodes.enabled) }))}
+                {#if (item.tags && item.tags.length > 0) || (!(showDescriptions && (rawDesc || summary)) && (getKioskSignUpText(item as any, { showQrCode: Boolean(showEventQrCodes && eventQr && elementSettings.qrCodes.enabled) }) || resolveEffectiveSignUpMaxParticipants(item as any) !== null))}
                     <div class="flex items-center gap-1 flex-wrap pt-0.5">
                         {#if !(showDescriptions && (rawDesc || summary))}
                             {@const compactSignUp = getKioskSignUpText(item as any, { showQrCode: Boolean(showEventQrCodes && eventQr && elementSettings.qrCodes.enabled) })}
+                            {@const signUpClosed = isKioskEventSignUpClosed(item as any)}
+                            {@const signUpMax = resolveEffectiveSignUpMaxParticipants(item as any)}
+                            {@const signUpOcc = computeEventContactsHeadcount(item as any)}
                             {#if compactSignUp}
-                                <span class="px-1 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[8px] font-semibold">
+                                <span class="px-1 py-0.5 rounded border text-[8px] {signUpClosed ? 'bg-red-50 text-red-700 border-red-200 font-bold' : 'bg-amber-50 text-amber-800 border-amber-200 font-semibold'}">
                                     {compactSignUp}
+                                </span>
+                            {/if}
+                            {#if signUpMax !== null && !signUpClosed}
+                                <span class="px-1 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[8px] font-semibold">
+                                    {m.sign_up_capacity_status({ current: String(signUpOcc), max: String(signUpMax) })}
                                 </span>
                             {/if}
                         {/if}

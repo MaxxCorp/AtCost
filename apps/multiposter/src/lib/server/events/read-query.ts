@@ -5,6 +5,7 @@ import { error } from '@sveltejs/kit';
 import * as v from 'valibot';
 import { type Event, getCampaignTargetIds } from '@ac/validations';
 import { getEventRooms } from '#lib/utils/format-rooms.js';
+import { computeEventContactsHeadcount } from '#lib/utils/event-signup.js';
 import { extractContactDetails, resolveEventContactSync, isEmployeeContact, sortContactsByPriority } from '#lib/server/contact-resolution.js';
 import { getCache, setCache, cacheKeys } from '#lib/server/cache/index.js';
 import { getSeriesInstances } from '#lib/server/events/instances.js';
@@ -446,6 +447,9 @@ export async function queryEventById(eventId: string): Promise<Event | null> {
 						? (masterRecord.signUpRecurrence ?? masterRrule ?? null)
 						: null,
 				signUpClosureDate: masterRecord.signUpClosureDate ? (masterRecord.signUpClosureDate instanceof Date ? masterRecord.signUpClosureDate.toISOString() : new Date(masterRecord.signUpClosureDate).toISOString()) : null,
+				signUpLimitEnabled: Boolean(masterRecord.signUpLimitEnabled),
+				signUpMaxParticipants: masterRecord.signUpMaxParticipants ?? null,
+				signUpMaxParticipantsOverridden: Boolean(masterRecord.signUpMaxParticipantsOverridden),
 				isPublic: Boolean(masterRecord.isPublic),
 				locations: visibleMasterLocations,
 				locationIds: visibleMasterLocations.map((l: any) => l.id).filter(Boolean),
@@ -500,10 +504,13 @@ export async function queryEventById(eventId: string): Promise<Event | null> {
 	const iCalPath = result.id.includes('_inst_') ? `/api/events/${result.id}/event.ics` : (result.iCalPath?.includes('/api/') ? result.iCalPath : `/api/events/${result.id}/event.ics`);
 	const qrCodePath = result.id.includes('_inst_') ? `/api/events/${result.id}/qr.png` : (result.qrCodePath?.includes('/api/') ? result.qrCodePath : `/api/events/${result.id}/qr.png`);
 
+	const signUpOccupancy = computeEventContactsHeadcount({ contacts: sortedContacts });
+
 	// 4. Return Data
 	if (!isAuthorized) {
 		const publicSafeEvent = sanitizePublicEvent({
 			...result,
+			signUpOccupancy,
 			contacts: sortedContacts,
 			locations: evtLocations,
 			resources: evtResources,
@@ -546,6 +553,10 @@ export async function queryEventById(eventId: string): Promise<Event | null> {
 				? (result.signUpRecurrence ??
 					(!result.recurringEventId ? (result.recurrence ?? null) : null))
 				: null,
+		signUpLimitEnabled: Boolean(result.signUpLimitEnabled),
+		signUpMaxParticipants: result.signUpMaxParticipants ?? null,
+		signUpMaxParticipantsOverridden: Boolean(result.signUpMaxParticipantsOverridden),
+		signUpOccupancy,
 		locations: allLocations,
 		resources: allResources,
 		contacts: sortedContacts,

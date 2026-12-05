@@ -717,5 +717,42 @@ describe("event-series helper", () => {
             })?.id,
         ).toBe("master-closed_inst_2026-12-17T18:00:00.000Z");
     });
+
+    it("resolveDefaultSeriesOccurrence skips full upcoming occurrences for limited signups", () => {
+        const masterWithCapacity = {
+            id: "master-cap",
+            startDateTime: "2026-12-03T18:00:00.000Z",
+            endDateTime: "2026-12-03T20:00:00.000Z",
+            signUpMode: "recommended",
+            signUpLimitEnabled: true,
+            signUpMaxParticipants: 10,
+            signUpOccupancy: 10,
+            instances: [
+                {
+                    id: "master-cap_inst_2026-12-10T18:00:00.000Z",
+                    startDateTime: "2026-12-10T18:00:00.000Z",
+                    endDateTime: "2026-12-10T20:00:00.000Z",
+                    signUpLimitEnabled: true,
+                    signUpMaxParticipants: 10,
+                    signUpOccupancy: 10,
+                    status: "confirmed",
+                },
+                {
+                    id: "master-cap_inst_2026-12-17T18:00:00.000Z",
+                    startDateTime: "2026-12-17T18:00:00.000Z",
+                    endDateTime: "2026-12-17T20:00:00.000Z",
+                    signUpLimitEnabled: true,
+                    signUpMaxParticipants: 10,
+                    signUpOccupancy: 4,
+                    status: "confirmed",
+                },
+            ],
+        };
+
+        const resolved = resolveDefaultSeriesOccurrence(masterWithCapacity, {
+            now: new Date("2026-12-02T10:00:00.000Z"),
+        });
+        expect(resolved?.id).toBe("master-cap_inst_2026-12-17T18:00:00.000Z");
+    });
 });
 

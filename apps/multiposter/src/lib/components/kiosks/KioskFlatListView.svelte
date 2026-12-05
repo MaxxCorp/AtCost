@@ -28,7 +28,8 @@
         FileImage
     } from "@lucide/svelte";
     import { formatRecurrenceText } from "#lib/utils/format-recurrence.js";
-    import { getKioskSignUpText } from "#lib/utils/kiosk-signup.js";
+    import { getKioskSignUpText, isKioskEventSignUpClosed } from "#lib/utils/kiosk-signup.js";
+    import { resolveEffectiveSignUpMaxParticipants, computeEventContactsHeadcount } from "#lib/utils/event-signup.js";
     import { formatTicketPrice, isEventFree } from "#lib/utils/format-ticket-price.js";
 
     import { getEventRooms } from "#lib/utils/format-rooms.js";
@@ -1598,9 +1599,15 @@
             <!-- Description (if enabled in visibleComponents) -->
             {#if visibleComponents.descriptions && event.description}
                 {@const compactSignUp = getKioskSignUpText(event, { showQrCode: Boolean(visibleComponents.qrCodes && (event.qrCodeDataUrl || event.qrCodePath)) })}
+                {@const signUpClosed = isKioskEventSignUpClosed(event)}
+                {@const signUpMax = resolveEffectiveSignUpMaxParticipants(event)}
+                {@const signUpOcc = computeEventContactsHeadcount(event)}
                 <div class="text-xs text-slate-600 dark:text-slate-300 print:text-black leading-relaxed pt-0.5">
                     {#if compactSignUp}
-                        <span class="font-semibold text-amber-800 dark:text-amber-300 print:text-amber-900 mr-1">{compactSignUp}.</span>
+                        <span class="mr-1 {signUpClosed ? 'font-bold text-red-700 dark:text-red-400 print:text-red-800' : 'font-semibold text-amber-800 dark:text-amber-300 print:text-amber-900'}">{compactSignUp}.</span>
+                    {/if}
+                    {#if signUpMax !== null && !signUpClosed}
+                        <span class="font-semibold text-emerald-700 dark:text-emerald-300 mr-1">({m.sign_up_capacity_status({ current: String(signUpOcc), max: String(signUpMax) })})</span>
                     {/if}
                     <span class="rich-description [&>p:first-child]:inline [&>p]:mb-0 [&>p+p]:mt-1">
                         {@html itemDescriptions[event.id] || event.description}
@@ -1622,13 +1629,21 @@
             {/if}
 
             <!-- Tags & Free Pill (if enabled in visibleComponents) -->
-            {#if (visibleComponents.tags && event.tags && event.tags.length > 0) || (visibleComponents.ticketPrice && isEventFree(event.ticketPrice, event.ticketPriceUnknown)) || (!(visibleComponents.descriptions && event.description) && getKioskSignUpText(event, { showQrCode: Boolean(visibleComponents.qrCodes && (event.qrCodeDataUrl || event.qrCodePath)) }))}
+            {#if (visibleComponents.tags && event.tags && event.tags.length > 0) || (visibleComponents.ticketPrice && isEventFree(event.ticketPrice, event.ticketPriceUnknown)) || (!(visibleComponents.descriptions && event.description) && (getKioskSignUpText(event, { showQrCode: Boolean(visibleComponents.qrCodes && (event.qrCodeDataUrl || event.qrCodePath)) }) || resolveEffectiveSignUpMaxParticipants(event) !== null))}
                 <div class="flex flex-wrap items-center gap-1.5 pt-1">
                     {#if !(visibleComponents.descriptions && event.description)}
                         {@const compactSignUp = getKioskSignUpText(event, { showQrCode: Boolean(visibleComponents.qrCodes && (event.qrCodeDataUrl || event.qrCodePath)) })}
+                        {@const signUpClosed = isKioskEventSignUpClosed(event)}
+                        {@const signUpMax = resolveEffectiveSignUpMaxParticipants(event)}
+                        {@const signUpOcc = computeEventContactsHeadcount(event)}
                         {#if compactSignUp}
-                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-semibold">
+                            <span class="inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] {signUpClosed ? 'bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300 border-red-200 dark:border-red-800 font-bold' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800 font-semibold'}">
                                 {compactSignUp}
+                            </span>
+                        {/if}
+                        {#if signUpMax !== null && !signUpClosed}
+                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-semibold">
+                                {m.sign_up_capacity_status({ current: String(signUpOcc), max: String(signUpMax) })}
                             </span>
                         {/if}
                     {/if}

@@ -17,14 +17,15 @@ import {
 	sql
 } from '@ac/db';
 import { eventSignUpSchema, lookupEventReservationSchema, cancelEventReservationSchema, normalizeEmail, phonesMatch } from '@ac/validations';
-import { isSignUpClosed } from '#lib/utils/event-signup.js';
+import { isSignUpClosed, parseBoolFlag, parsePositiveCapacity } from '#lib/utils/event-signup.js';
 import { getOptionalUser, hasAccess } from '#lib/server/authorization.js';
 import { findMatchingContacts } from '#lib/server/contact-matching.js';
 import { resolveEventIdForAssociations } from '#lib/server/events/exceptions.js';
-import { applyEventParticipantsDelta } from '#lib/server/events/participants.js';
+import { applyEventParticipantsDelta, getStoredEventContactsHeadcount } from '#lib/server/events/participants.js';
 import { getContactHeadcount } from '#lib/utils/participants.js';
 import { invalidateContact } from '#lib/server/cache/index.js';
 import { commitEventChange } from '#lib/server/events/sync-commit.js';
+import * as m from '#lib/paraglide/messages.js';
 import { fetchEntityContacts } from '../../contacts/associate.remote.js';
 import { listContacts } from '../../contacts/list.remote.js';
 
@@ -93,12 +94,12 @@ async function loadTargetEvent(eventId: string, materializeIfVirtual: boolean) {
 }
 
 export const submitEventSignUp = command(eventSignUpSchema, async (data) => {
-	const { evt, targetEventId } = await loadTargetEvent(data.eventId, true);
+	const initial = await loadTargetEvent(data.eventId, false);
 
-	if (evt.signUpMode === 'off') {
+	if (initial.evt.signUpMode === 'off') {
 		error(400, 'Sign-ups are not enabled for this event');
 	}
-	if (isSignUpClosed(evt.signUpMode, evt.signUpClosureDate)) {
+	if (isSignUpClosed(initial.evt.signUpMode, initial.evt.signUpClosureDate)) {
 		error(400, 'Sign-up for this event has closed');
 	}
 
@@ -121,6 +122,48 @@ export const submitEventSignUp = command(eventSignUpSchema, async (data) => {
 		emails: cleanEmails,
 		phones: cleanPhones
 	});
+
+	// Pre-check capacity on un-materialized virtual instances so full occurrences aren't materialized needlessly
+	if (
+		data.eventId.includes('_inst_') &&
+		(initial.evt.signUpMode === 'recommended' || initial.evt.signUpMode === 'required') &&
+		initial.evt.signUpLimitEnabled &&
+		initial.evt.signUpMaxParticipants &&
+		initial.evt.signUpMaxParticipants > 0
+	) {
+		const previewHeadcount = await getStoredEventContactsHeadcount(db, initial.targetEventId);
+		const candidateIds = Array.from(
+			new Set([
+				...matches.map((m) => m.id),
+				...(data.existingContactId ? [data.existingContactId] : [])
+			])
+		);
+		let previewExistingContribution = 0;
+		if (candidateIds.length > 0) {
+			const existingRows = await db
+				.select({
+					partySize: eventContact.partySize,
+					participationStatus: eventContact.participationStatus
+				})
+				.from(eventContact)
+				.where(
+					and(
+						eq(eventContact.eventId, initial.targetEventId),
+						inArray(eventContact.contactId, candidateIds)
+					)
+				);
+			if (existingRows.length > 0) {
+				previewExistingContribution = getContactHeadcount(existingRows[0]);
+			}
+		}
+		if (previewExistingContribution === 0 && previewHeadcount >= initial.evt.signUpMaxParticipants) {
+			error(400, m.sign_up_full_error({ max: initial.evt.signUpMaxParticipants }));
+		}
+	}
+
+	const { evt, targetEventId } = data.eventId.includes('_inst_')
+		? await loadTargetEvent(data.eventId, true)
+		: initial;
 
 	let targetContactId: string | null = null;
 	if (data.existingContactId) {
@@ -158,6 +201,70 @@ export const submitEventSignUp = command(eventSignUpSchema, async (data) => {
 	}
 
 	const result = await db.transaction(async (tx) => {
+		// Lock event row to serialize concurrent sign-ups against capacity
+		const lockedRows = await tx.execute(sql`
+			SELECT id, sign_up_mode, sign_up_closure_date, sign_up_limit_enabled, sign_up_max_participants
+			FROM "event"
+			WHERE id = ${targetEventId}
+			FOR UPDATE
+		`);
+		const lockedEvt = (lockedRows as any)?.rows?.[0] ?? (lockedRows as any)?.[0];
+		const effectiveMode = lockedEvt?.sign_up_mode ?? evt.signUpMode;
+		const effectiveClosure = lockedEvt?.sign_up_closure_date ?? evt.signUpClosureDate;
+		const limitEnabled = parseBoolFlag(lockedEvt?.sign_up_limit_enabled ?? evt.signUpLimitEnabled);
+		const maxParticipants = parsePositiveCapacity(
+			lockedEvt?.sign_up_max_participants ?? evt.signUpMaxParticipants
+		);
+
+		if (effectiveMode === 'off') {
+			error(400, 'Sign-ups are not enabled for this event');
+		}
+		if (isSignUpClosed(effectiveMode, effectiveClosure)) {
+			error(400, 'Sign-up for this event has closed');
+		}
+		if (
+			(effectiveMode === 'recommended' || effectiveMode === 'required') &&
+			limitEnabled &&
+			maxParticipants !== null
+		) {
+			const currentHeadcount = await getStoredEventContactsHeadcount(tx, targetEventId);
+			let existingContribution = 0;
+			if (targetContactId) {
+				const [prevAssoc] = await tx
+					.select({
+						partySize: eventContact.partySize,
+						participationStatus: eventContact.participationStatus
+					})
+					.from(eventContact)
+					.where(
+						and(
+							eq(eventContact.eventId, targetEventId),
+							eq(eventContact.contactId, targetContactId)
+						)
+					);
+				if (prevAssoc) {
+					existingContribution = getContactHeadcount(prevAssoc);
+				}
+			}
+			const otherHeadcount = Math.max(0, currentHeadcount - existingContribution);
+			if (existingContribution === 0 && currentHeadcount >= maxParticipants) {
+				error(400, m.sign_up_full_error({ max: maxParticipants }));
+			}
+			if (otherHeadcount + partySize > maxParticipants) {
+				const remainingForThisUser = Math.max(0, maxParticipants - otherHeadcount);
+				if (existingContribution === 0 && remainingForThisUser === 0) {
+					error(400, m.sign_up_full_error({ max: maxParticipants }));
+				}
+				error(
+					400,
+					m.sign_up_party_exceeds_capacity({
+						remaining: remainingForThisUser,
+						current: currentHeadcount,
+						max: maxParticipants
+					})
+				);
+			}
+		}
 		if (targetContactId) {
 			const existingContact = await tx.query.contact.findFirst({
 				where: eq(contact.id, targetContactId),

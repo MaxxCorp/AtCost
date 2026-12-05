@@ -421,18 +421,22 @@
             unsubRealtimeEvents = subscribeRealtimeChannel(
                 "event-changes",
                 () => {
+                    void fetchData();
                     void refreshAll();
                 },
                 () => {
+                    void fetchData();
                     void refreshAll();
                 }
             );
             unsubRealtimeAnnouncements = subscribeRealtimeChannel(
                 "announcement-changes",
                 () => {
+                    void fetchData();
                     void refreshAll();
                 },
                 () => {
+                    void fetchData();
                     void refreshAll();
                 }
             );

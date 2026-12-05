@@ -111,6 +111,9 @@
         extractSignUpClosureParts,
         findDefaultKontaktContact,
         normalizeSignUpRecurrence,
+        parseBoolFlag,
+        parsePositiveCapacity,
+        resolveDefaultSignUpCapacity,
     } from "#lib/utils/event-signup.js";
     import {
         applyManualTotalParticipants,
@@ -1064,6 +1067,94 @@
         rf.fields.signUpContactId?.set(defaultKontaktContact?.id ?? "");
     }
 
+    const resourcesHierarchyQuery = listResourcesWithHierarchy();
+    const initialSignUpLimitEnabled = untrack(() =>
+        parseBoolFlag(initialData?.signUpLimitEnabled),
+    );
+    let signUpLimitEnabled = $state<boolean>(initialSignUpLimitEnabled);
+    const initialSignUpMaxOverridden = untrack(() =>
+        parseBoolFlag(initialData?.signUpMaxParticipantsOverridden),
+    );
+    let signUpMaxOverridden = $state<boolean>(initialSignUpMaxOverridden);
+    const initialSignUpMax = untrack(() =>
+        parsePositiveCapacity(initialData?.signUpMaxParticipants),
+    );
+    let manualSignUpMax = $state<string>(
+        initialSignUpMax !== null ? String(initialSignUpMax) : "",
+    );
+
+    let selectedResourceIdsState = $state<string[]>(
+        untrack(() => initialData?.resourceIds || []),
+    );
+    let selectedLocationIdsState = $state<string[]>(
+        untrack(() => initialData?.locationIds || []),
+    );
+
+    function parseSelectedIdList(fieldVal: unknown, fallbackIds: string[]): string[] {
+        if (Array.isArray(fieldVal)) return fieldVal.map(String);
+        if (typeof fieldVal === "string" && fieldVal.trim().length > 0) {
+            try {
+                const parsed = JSON.parse(fieldVal);
+                if (Array.isArray(parsed)) return parsed.map(String);
+            } catch {
+                /* ignore */
+            }
+        }
+        return fallbackIds;
+    }
+
+    const selectedResourceIdsForCap = $derived(
+        parseSelectedIdList(rf.fields.resourceIds.value(), selectedResourceIdsState),
+    );
+    const selectedLocationIdsForCap = $derived(
+        parseSelectedIdList(rf.fields.locationIds.value(), selectedLocationIdsState),
+    );
+
+    const selectedResourcesForCap = $derived.by(() => {
+        const byId: Record<string, { type?: string | null; maxOccupancy?: number | null }> = {};
+        for (const r of initialData?.resources ?? []) {
+            if (r?.id) byId[r.id] = r;
+        }
+        for (const r of availableResources) {
+            if (r?.id) byId[r.id] = r;
+        }
+        for (const r of resourcesHierarchyQuery.current ?? []) {
+            if (r?.id) byId[r.id] = r;
+        }
+        return selectedResourceIdsForCap
+            .map((id) => byId[id])
+            .filter((r): r is { type?: string | null; maxOccupancy?: number | null } => Boolean(r));
+    });
+
+    const selectedLocationsForCap = $derived.by(() => {
+        const byId: Record<string, { capacity?: string | number | null }> = {};
+        for (const l of initialData?.locations ?? []) {
+            if (l?.id) byId[l.id] = l;
+        }
+        for (const l of availableLocations) {
+            if (l?.id) byId[l.id] = l;
+        }
+        return selectedLocationIdsForCap
+            .map((id) => byId[id])
+            .filter((l): l is { capacity?: string | number | null } => Boolean(l));
+    });
+
+    const defaultSignUpCapacityInfo = $derived(
+        resolveDefaultSignUpCapacity(
+            selectedResourcesForCap,
+            selectedLocationsForCap,
+        ),
+    );
+    const defaultSignUpCapacity = $derived(defaultSignUpCapacityInfo.capacity);
+    const defaultSignUpCapacitySource = $derived(defaultSignUpCapacityInfo.source);
+    const displayedMaxParticipants = $derived(
+        signUpMaxOverridden
+            ? manualSignUpMax
+            : defaultSignUpCapacity !== null
+              ? String(defaultSignUpCapacity)
+              : manualSignUpMax,
+    );
+
     const contactsHeadcount = $derived(
         sumContactsHeadcount(
             currentContactIds,
@@ -1997,8 +2088,10 @@
                     else toast.error(m.resource_sync_failed());
                     return res;
                 }}
-                onchange={(ids: string[]) =>
-                    rf.fields.resourceIds.set(JSON.stringify(ids))}
+                onchange={(ids: string[]) => {
+                    selectedResourceIdsState = ids;
+                    rf.fields.resourceIds.set(JSON.stringify(ids));
+                }}
                 createRemote={createResource}
                 createSchema={createResourceSchema}
                 updateRemote={updateResource}
@@ -2303,8 +2396,10 @@
                         ...p,
                         locationId: p.itemId,
                     } as any)}
-                onchange={(ids: string[]) =>
-                    rf.fields.locationIds.set(JSON.stringify(ids))}
+                onchange={(ids: string[]) => {
+                    selectedLocationIdsState = ids;
+                    rf.fields.locationIds.set(JSON.stringify(ids));
+                }}
                 createRemote={createLocation}
                 createSchema={createLocationSchema}
                 updateRemote={updateLocation}
@@ -3039,6 +3134,113 @@
             {/each}
         </div>
 
+        {#if signUpMode === "recommended" || signUpMode === "required"}
+            <div class="pt-3 border-t border-gray-200 space-y-3">
+                <label class="inline-flex items-center gap-2.5 text-sm font-medium text-gray-800 cursor-pointer">
+                    <input
+                        type="checkbox"
+                        checked={signUpLimitEnabled}
+                        onchange={(e) => {
+                            const checked = e.currentTarget.checked;
+                            signUpLimitEnabled = checked;
+                            if (!checked) {
+                                signUpMaxOverridden = false;
+                                rf.fields.signUpLimitEnabled?.set("false");
+                                rf.fields.signUpMaxParticipantsOverridden?.set("false");
+                                rf.fields.signUpMaxParticipants?.set("");
+                            } else {
+                                if (!signUpMaxOverridden && defaultSignUpCapacity !== null) {
+                                    manualSignUpMax = String(defaultSignUpCapacity);
+                                }
+                                rf.fields.signUpLimitEnabled?.set("true");
+                                rf.fields.signUpMaxParticipantsOverridden?.set(String(signUpMaxOverridden));
+                                rf.fields.signUpMaxParticipants?.set(displayedMaxParticipants);
+                            }
+                            void rf.validate().catch(() => {});
+                        }}
+                        class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>{m.sign_up_limit_enabled_label()}</span>
+                </label>
+
+                {#if signUpLimitEnabled}
+                    <div class="pl-6 space-y-2">
+                        <div class="flex flex-wrap items-center gap-3">
+                            <div class="w-40">
+                                <label
+                                    for="sign-up-max-participants"
+                                    class="block text-xs font-medium text-gray-700 mb-1"
+                                >
+                                    {m.sign_up_max_participants_label()}
+                                </label>
+                                <input
+                                    id="sign-up-max-participants"
+                                    type="number"
+                                    min="1"
+                                    step="1"
+                                    required={signUpLimitEnabled}
+                                    value={displayedMaxParticipants}
+                                    oninput={(e) => {
+                                        const val = e.currentTarget.value;
+                                        manualSignUpMax = val;
+                                        signUpMaxOverridden = true;
+                                        rf.fields.signUpMaxParticipants?.set(val);
+                                        rf.fields.signUpMaxParticipantsOverridden?.set("true");
+                                        void rf.validate().catch(() => {});
+                                    }}
+                                    onblur={() => {
+                                        void rf.validate().catch(() => {});
+                                    }}
+                                    class="w-full px-3 py-1.5 border rounded-md text-sm bg-white focus:ring-2 focus:ring-blue-500 {(
+                                        rf.fields.signUpMaxParticipants.issues() ?? []
+                                    ).length > 0
+                                        ? 'border-red-500'
+                                        : 'border-gray-300'}"
+                                />
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2 pt-4 text-xs">
+                                {#if signUpMaxOverridden && defaultSignUpCapacity !== null}
+                                    <span class="px-2 py-1 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                        {m.sign_up_max_participants_overridden_hint({ count: String(defaultSignUpCapacity) })}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onclick={() => {
+                                            signUpMaxOverridden = false;
+                                            manualSignUpMax = String(defaultSignUpCapacity);
+                                            rf.fields.signUpMaxParticipantsOverridden?.set("false");
+                                            rf.fields.signUpMaxParticipants?.set(String(defaultSignUpCapacity));
+                                            void rf.validate().catch(() => {});
+                                        }}
+                                        class="px-2 py-1 rounded border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 font-medium"
+                                    >
+                                        {m.sign_up_max_participants_reset()}
+                                    </button>
+                                {:else if defaultSignUpCapacitySource === "rooms" && defaultSignUpCapacity !== null}
+                                    <span class="px-2 py-1 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                                        {m.sign_up_max_participants_default_rooms_hint({ count: String(defaultSignUpCapacity) })}
+                                    </span>
+                                {:else if defaultSignUpCapacitySource === "locations" && defaultSignUpCapacity !== null}
+                                    <span class="px-2 py-1 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                                        {m.sign_up_max_participants_default_locations_hint({ count: String(defaultSignUpCapacity) })}
+                                    </span>
+                                {:else}
+                                    <span class="text-gray-500">
+                                        {m.sign_up_max_participants_no_default_hint()}
+                                    </span>
+                                {/if}
+                            </div>
+                        </div>
+                        {#each rf.fields.signUpMaxParticipants.issues() ?? [] as issue, issueIdx (`${issue.message}_${issueIdx}`)}
+                            <p class="text-sm text-red-600">
+                                {translateIssue(issue.message, m)}
+                            </p>
+                        {/each}
+                    </div>
+                {/if}
+            </div>
+        {/if}
+
         {#if signUpMode === "required"}
             <div class="pt-3 border-t border-gray-200 space-y-4">
                 <!-- Optional Sign-up Closure Date, Time & Timezone -->
@@ -3390,6 +3592,45 @@
                     signUpMode === "required"
                         ? String(signUpContactOverridden)
                         : "false",
+                )}
+            />
+        {/if}
+        {#if signUpMode === "recommended" || signUpMode === "required"}
+            <input
+                {...rf.fields.signUpLimitEnabled.as(
+                    "hidden",
+                    String(signUpLimitEnabled),
+                )}
+            />
+            {#if signUpLimitEnabled}
+                <input
+                    {...rf.fields.signUpMaxParticipants.as(
+                        "hidden",
+                        displayedMaxParticipants,
+                    )}
+                />
+                <input
+                    {...rf.fields.signUpMaxParticipantsOverridden.as(
+                        "hidden",
+                        String(signUpMaxOverridden),
+                    )}
+                />
+            {:else if initialData?.signUpMaxParticipants || initialData?.signUpMaxParticipantsOverridden}
+                <input {...rf.fields.signUpMaxParticipants.as("hidden", "")} />
+                <input
+                    {...rf.fields.signUpMaxParticipantsOverridden.as(
+                        "hidden",
+                        "false",
+                    )}
+                />
+            {/if}
+        {:else if initialData?.signUpLimitEnabled || initialData?.signUpMaxParticipants || initialData?.signUpMaxParticipantsOverridden}
+            <input {...rf.fields.signUpLimitEnabled.as("hidden", "false")} />
+            <input {...rf.fields.signUpMaxParticipants.as("hidden", "")} />
+            <input
+                {...rf.fields.signUpMaxParticipantsOverridden.as(
+                    "hidden",
+                    "false",
                 )}
             />
         {/if}

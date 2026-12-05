@@ -86,6 +86,7 @@ import {
 	resolveSyncLanguage
 } from './utils/signup';
 import { isSeriesItem, getSeriesRootId } from '#lib/utils/event-series.js';
+import { computeEventContactsHeadcount } from '#lib/utils/event-signup.js';
 import { getNextWeekRange, getThisWeekRange, getNextMonthRange, getThisMonthRange } from '#lib/utils/kiosk-dates.js';
 
 export interface SyncBatchContext {
@@ -2408,10 +2409,17 @@ export class SyncService {
 				!isException &&
 				Boolean(internal.seriesId || (recurrenceRules && recurrenceRules.length > 0));
 
+			const occupancy = internal.signUpLimitEnabled
+				? computeEventContactsHeadcount({ contacts: rawAssociatedContacts })
+				: null;
+
 			signUp = {
 				mode: internal.signUpMode,
 				closureDate: internal.signUpClosureDate ?? null,
 				recurrence: internal.signUpRecurrence ?? null,
+				limitEnabled: Boolean(internal.signUpLimitEnabled),
+				maxParticipants: internal.signUpMaxParticipants ?? null,
+				occupancy,
 				isRecurringSeries,
 				startTimeZone: internal.startTimeZone ?? null,
 				signUpUrl: buildEventSignUpUrl(baseUrl, internal.id),

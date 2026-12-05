@@ -3,6 +3,7 @@ import { db, event, recurringSeries, eventContact, eventLocation, eventResource,
 import { getOptionalUser, hasAccess } from '#lib/server/authorization.js';
 import { eventPaginationSchema as PaginationSchema, parseFilterValue, type PaginatedResult } from '@ac/validations';
 import { getEventRooms } from '#lib/utils/format-rooms.js';
+import { computeEventContactsHeadcount } from '#lib/utils/event-signup.js';
 import { extractContactDetails, resolveEventContactSync, isEmployeeContact, sortContactsByPriority } from '#lib/server/contact-resolution.js';
 import { cached, getNamespaceVersion, CACHE_NAMESPACES, cacheKeys, hashParams } from '#lib/server/cache/index.js';
 import { populateSeriesInstances } from '#lib/server/events/instances.js';
@@ -1140,6 +1141,7 @@ export async function queryEventsList(input: v.InferInput<typeof PaginationSchem
 		});
 
 		const sortedContacts = sortContactsByPriority(eventContactsWithRoles);
+		const signUpOccupancy = computeEventContactsHeadcount({ contacts: sortedContacts });
 
 		const resolvedContact = resolveEventContactSync({
 			...e,
@@ -1179,6 +1181,10 @@ export async function queryEventsList(input: v.InferInput<typeof PaginationSchem
 			endDateTime: e.endDateTime ? (e.endDateTime instanceof Date ? e.endDateTime.toISOString() : new Date(e.endDateTime).toISOString()) : null,
 			signUpClosureDate: e.signUpClosureDate ? (e.signUpClosureDate instanceof Date ? e.signUpClosureDate.toISOString() : new Date(e.signUpClosureDate).toISOString()) : null,
 			signUpRecurrence: e.signUpRecurrence ?? null,
+			signUpLimitEnabled: Boolean(e.signUpLimitEnabled),
+			signUpMaxParticipants: e.signUpMaxParticipants ?? null,
+			signUpMaxParticipantsOverridden: Boolean(e.signUpMaxParticipantsOverridden),
+			signUpOccupancy,
 			createdAt: e.createdAt ? (e.createdAt instanceof Date ? e.createdAt.toISOString() : new Date(e.createdAt).toISOString()) : null,
 			updatedAt: e.updatedAt ? (e.updatedAt instanceof Date ? e.updatedAt.toISOString() : new Date(e.updatedAt).toISOString()) : null,
 			locations: evtLocations,

@@ -29,8 +29,12 @@
 		getEventDurationDays,
 		formatFriendlyEventTime
 	} from '#lib/utils/format-event-date.js';
-	import { isSignUpClosed } from '#lib/utils/event-signup.js';
-	import { getKioskSignUpText } from '#lib/utils/kiosk-signup.js';
+	import {
+		computeEventContactsHeadcount,
+		getSignUpRemainingSpots,
+		resolveEffectiveSignUpMaxParticipants
+	} from '#lib/utils/event-signup.js';
+	import { getKioskSignUpText, isKioskEventSignUpClosed } from '#lib/utils/kiosk-signup.js';
 	import {
 		formatDateWeekday,
 		formatDateDay,
@@ -218,11 +222,14 @@
 	);
 	const hasMeta = $derived(hasLocations || hasContact);
 	const hasQr = $derived(isEvent && Boolean((event as any).qrCodeDataUrl || event.qrCodePath));
+	const effectiveSignUpMax = $derived(isEvent ? resolveEffectiveSignUpMaxParticipants(event) : null);
+	const signUpClosed = $derived(isEvent ? isKioskEventSignUpClosed(event) : false);
 	const hasDetails = $derived(
 		isEvent &&
 			Boolean(
 				displayTicketPrice ||
 					event.signUpMode === 'required' ||
+					(event.signUpMode === 'recommended' && effectiveSignUpMax !== null) ||
 					(event as any).categoryBerlinDotDe ||
 					((event as any).inclusivityInformation &&
 						(event as any).inclusivityInformation.length > 0)
@@ -618,15 +625,25 @@
 					</div>
 				{/if}
 
-				{#if event.signUpMode === 'required'}
+				{#if event.signUpMode === 'required' || (event.signUpMode === 'recommended' && effectiveSignUpMax !== null)}
 					{@const compactSignUp = getKioskSignUpText(event, { showQrCode: hasQr })}
-					{@const signUpClosed = isSignUpClosed(event.signUpMode, event.signUpClosureDate)}
-					{#if compactSignUp}
+					{@const signUpOcc = computeEventContactsHeadcount(event)}
+					{@const remainingSpots = getSignUpRemainingSpots(signUpOcc, effectiveSignUpMax)}
+					{#if compactSignUp || (effectiveSignUpMax !== null && !signUpClosed)}
 						<div
-							class="flex items-start gap-2.5 {signUpClosed ? 'text-[#da5096] font-bold' : 'text-[#29235c]'}"
+							class="flex items-start gap-2.5 {signUpClosed ? 'text-red-700 font-bold' : 'text-[#29235c]'}"
 						>
 							<UserPlus class="w-5 h-5 shrink-0 mt-0.5" />
-							<span class="font-semibold">{compactSignUp}</span>
+							<div class="flex flex-wrap items-center gap-2">
+								{#if compactSignUp}
+									<span class="font-semibold">{compactSignUp}</span>
+								{/if}
+								{#if effectiveSignUpMax !== null && !signUpClosed}
+									<span class="px-2.5 py-0.5 rounded-lg bg-white/90 text-[#29235c] border border-[#6950fc]/20 text-xs sm:text-sm font-semibold">
+										{m.sign_up_spots_remaining({ remaining: String(remainingSpots ?? 0), current: String(signUpOcc), max: String(effectiveSignUpMax) })}
+									</span>
+								{/if}
+							</div>
 						</div>
 					{/if}
 				{/if}

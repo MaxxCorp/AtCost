@@ -4,6 +4,7 @@ import {
 	escapeHtml,
 	formatKioskSignUpCompact,
 	formatSignUpClosureTimeText,
+	isEventSignUpClosed,
 	normalizeSignUpRecurrence,
 	sanitizeEmailDescriptionHtml
 } from '#lib/utils/event-signup.js';
@@ -103,6 +104,9 @@ export interface SyncSignUpPromptEventInput {
 	signUpMode?: string | null;
 	signUpClosureDate?: string | Date | null;
 	signUpRecurrence?: string[] | string | null;
+	signUpLimitEnabled?: boolean | null;
+	signUpMaxParticipants?: number | null;
+	signUpOccupancy?: number | null;
 	startTimeZone?: string | null;
 	resolvedSignUpContact?: {
 		name?: string | null;
@@ -138,7 +142,7 @@ export function buildSyncSignUpPrompt(
 
 	let text = '';
 	if (mode === 'recommended') {
-		text = labels.recommended;
+		text = isEventSignUpClosed(event) ? labels.closed : labels.recommended;
 	} else {
 		let recurringDeadlineLabel: string | undefined;
 		const recurrenceRules = normalizeSignUpRecurrence(event.signUpRecurrence);
@@ -255,6 +259,9 @@ export function formatProviderDescription(
 			signUpMode: event.signUp.mode,
 			signUpClosureDate: event.signUp.closureDate,
 			signUpRecurrence: event.signUp.recurrence,
+			signUpLimitEnabled: event.signUp.limitEnabled,
+			signUpMaxParticipants: event.signUp.maxParticipants,
+			signUpOccupancy: event.signUp.occupancy,
 			startTimeZone: event.signUp.startTimeZone ?? event.startTimeZone,
 			resolvedSignUpContact: event.signUp.contact
 		},

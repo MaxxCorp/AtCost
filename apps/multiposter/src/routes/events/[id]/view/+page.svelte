@@ -53,8 +53,12 @@
     } from "#lib/utils/event-locations.js";
     import { formatEventStatus, getStatusBadgeClass, getStatusDotClass } from "#lib/utils/format-event-status.js";
     import {
-        isSignUpClosed,
+        isEventSignUpClosed,
         formatSignUpClosureDateDisplay,
+        resolveEffectiveSignUpMaxParticipants,
+        computeEventContactsHeadcount,
+        getSignUpRemainingSpots,
+        isSignUpOccupancyReached,
     } from "#lib/utils/event-signup.js";
     import {
         isSeriesMaster,
@@ -140,6 +144,7 @@
     let heroImageFailed = $state(false);
     let pricesDialogOpen = $state(false);
     let manualSignUpOpen = $state(false);
+    let signUpInitialTab = $state<"new" | "lookup">("new");
     let dismissedAutoSignUpKey = $state<string | null>(null);
 
     const autoSignUpKey = $derived.by(() => {
@@ -160,7 +165,10 @@
         manualSignUpOpen || (autoSignUpKey !== null && dismissedAutoSignUpKey !== autoSignUpKey),
     );
 
-    function setSignUpDialogOpen(nextOpen: boolean) {
+    function setSignUpDialogOpen(nextOpen: boolean, tab: "new" | "lookup" = "new") {
+        if (nextOpen) {
+            signUpInitialTab = tab;
+        }
         manualSignUpOpen = nextOpen;
         if (!nextOpen && autoSignUpKey) {
             dismissedAutoSignUpKey = autoSignUpKey;
@@ -370,19 +378,31 @@
                     </div>
 
                     {#if event.signUpMode === 'recommended' || event.signUpMode === 'required'}
-                        {@const signUpClosed = isSignUpClosed(event.signUpMode, event.signUpClosureDate)}
+                        {@const signUpClosed = isEventSignUpClosed(event)}
+                        {@const effectiveMax = resolveEffectiveSignUpMaxParticipants(event)}
+                        {@const signUpOcc = computeEventContactsHeadcount(event)}
+                        {@const signUpFull = isSignUpOccupancyReached(signUpOcc, effectiveMax)}
+                        {@const remainingSpots = getSignUpRemainingSpots(signUpOcc, effectiveMax)}
                         {@const formattedClosure = event.signUpMode === 'required'
                             ? formatSignUpClosureDateDisplay(event.signUpClosureDate, getLocale())
                             : ''}
-                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border {event.signUpMode === 'required' ? (signUpClosed ? 'bg-red-50/70 border-red-200' : 'bg-amber-50/70 border-amber-200') : 'bg-blue-50/70 border-blue-200'}">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border {signUpClosed ? 'bg-red-50/70 border-red-200' : event.signUpMode === 'required' ? 'bg-amber-50/70 border-amber-200' : 'bg-blue-50/70 border-blue-200'}">
                             <div class="space-y-1.5 min-w-0">
                                 <div class="flex items-center gap-2.5 flex-wrap">
-                                    <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full border inline-flex items-center gap-1 {event.signUpMode === 'required' ? (signUpClosed ? 'bg-red-100 text-red-800 border-red-300' : 'bg-amber-100 text-amber-800 border-amber-300') : 'bg-blue-100 text-blue-800 border-blue-300'}">
+                                    <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full border inline-flex items-center gap-1 {signUpClosed ? 'bg-red-100 text-red-800 border-red-300' : event.signUpMode === 'required' ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-blue-100 text-blue-800 border-blue-300'}">
                                         <UserPlus size={12} />
                                         {event.signUpMode === 'required'
                                             ? (m.sign_up_required_badge?.() || 'Registration Required')
                                             : (m.sign_up_recommended_badge?.() || 'Registration Recommended')}
                                     </span>
+                                    {#if effectiveMax !== null}
+                                        <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full border inline-flex items-center gap-1 {signUpFull ? 'bg-red-100 text-red-800 border-red-300' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}">
+                                            <Users size={12} />
+                                            {signUpFull
+                                                ? m.sign_up_full_closed({ current: String(signUpOcc), max: String(effectiveMax) })
+                                                : m.sign_up_spots_remaining({ remaining: String(remainingSpots ?? 0), current: String(signUpOcc), max: String(effectiveMax) })}
+                                        </span>
+                                    {/if}
                                     {#if formattedClosure}
                                         <span class="px-2.5 py-0.5 text-xs font-medium rounded-full border inline-flex items-center gap-1 {signUpClosed ? 'bg-red-100 text-red-800 border-red-300' : 'bg-white text-amber-900 border-amber-200'}">
                                             <Calendar size={12} />
@@ -391,21 +411,33 @@
                                                 : m.sign_up_closes_on({ date: formattedClosure })}
                                         </span>
                                     {/if}
-                                    {#if signUpClosed && !formattedClosure}
+                                    {#if signUpClosed && !formattedClosure && !signUpFull}
                                         <span class="text-sm text-gray-700">
                                             {m.sign_up_closed_notice()}
                                         </span>
                                     {/if}
                                 </div>
                             </div>
-                            <Button
-                                type="button"
-                                onclick={() => setSignUpDialogOpen(true)}
-                                class="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white shadow-sm shrink-0"
-                            >
-                                <UserPlus size={16} />
-                                <span>{m.reservations?.() || 'Reservations'}</span>
-                            </Button>
+                            {#if signUpClosed}
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onclick={() => setSignUpDialogOpen(true, "lookup")}
+                                    class="inline-flex items-center gap-2 shrink-0 border-red-300 text-red-800 hover:bg-red-100/60"
+                                >
+                                    <UserPlus size={16} />
+                                    <span>{m.sign_up_tab_lookup()}</span>
+                                </Button>
+                            {:else}
+                                <Button
+                                    type="button"
+                                    onclick={() => setSignUpDialogOpen(true, "new")}
+                                    class="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white shadow-sm shrink-0"
+                                >
+                                    <UserPlus size={16} />
+                                    <span>{m.reservations?.() || 'Reservations'}</span>
+                                </Button>
+                            {/if}
                         </div>
                     {/if}
 
@@ -828,15 +860,28 @@
                     <div class="flex flex-wrap items-center justify-between gap-3 pt-5 md:pt-6 border-t border-gray-100 mt-6">
                         <div class="flex flex-wrap items-center gap-3">
                             {#if event.signUpMode === 'recommended' || event.signUpMode === 'required'}
-                                <Button
-                                    type="button"
-                                    variant="default"
-                                    class="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white"
-                                    onclick={() => setSignUpDialogOpen(true)}
-                                >
-                                    <UserPlus size={16} />
-                                    {m.reservations?.() || 'Reservations'}
-                                </Button>
+                                {@const toolbarSignUpClosed = isEventSignUpClosed(event)}
+                                {#if toolbarSignUpClosed}
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        class="flex items-center gap-2 border-red-300 text-red-800 hover:bg-red-50"
+                                        onclick={() => setSignUpDialogOpen(true, "lookup")}
+                                    >
+                                        <UserPlus size={16} />
+                                        {m.sign_up_tab_lookup()}
+                                    </Button>
+                                {:else}
+                                    <Button
+                                        type="button"
+                                        variant="default"
+                                        class="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white"
+                                        onclick={() => setSignUpDialogOpen(true, "new")}
+                                    >
+                                        <UserPlus size={16} />
+                                        {m.reservations?.() || 'Reservations'}
+                                    </Button>
+                                {/if}
                             {/if}
 
                             {#if event.iCalPath}
@@ -977,6 +1022,11 @@
                     startDateTime={event.startDateTime ?? null}
                     signUpMode={event.signUpMode || "off"}
                     signUpClosureDate={event.signUpClosureDate ?? null}
+                    signUpLimitEnabled={Boolean(event.signUpLimitEnabled)}
+                    signUpMaxParticipants={event.signUpMaxParticipants ?? null}
+                    signUpOccupancy={event.signUpOccupancy ?? null}
+                    contacts={event.contacts ?? []}
+                    initialTab={signUpInitialTab}
                     resolvedSignUpContact={event.resolvedSignUpContact ?? null}
                     locations={displayLocations}
                     occurrences={allOccurrences}

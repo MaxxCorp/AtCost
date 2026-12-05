@@ -30,6 +30,9 @@ export interface ExternalEventSignUp {
 	mode: 'off' | 'recommended' | 'required';
 	closureDate?: Date | string | null;
 	recurrence?: string[] | null;
+	limitEnabled?: boolean;
+	maxParticipants?: number | null;
+	occupancy?: number | null;
 	isRecurringSeries?: boolean;
 	startTimeZone?: string | null;
 	signUpUrl?: string;

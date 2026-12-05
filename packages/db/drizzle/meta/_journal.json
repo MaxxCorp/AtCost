@@ -330,6 +330,13 @@
       "when": 1795890109236,
       "tag": "0046_wet_legion",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796513167539,
+      "tag": "0047_plain_steel_serpent",
+      "breakpoints": true
     }
   ]
 }

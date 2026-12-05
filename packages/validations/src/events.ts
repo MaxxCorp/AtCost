@@ -36,12 +36,14 @@ export type Event = Omit<DbEvent, 'createdAt' | 'updatedAt' | 'startDateTime' | 
 		city: string | null;
 		country: string | null;
 		isPublic: boolean;
+		capacity?: string | null;
 	}[];
 	resources?: {
 		id: string;
 		name: string;
 		type: string;
 		description?: string | null;
+		maxOccupancy?: number | null;
 	}[];
 	rooms?: string[];
 	tags?: Tag[];
@@ -49,6 +51,7 @@ export type Event = Omit<DbEvent, 'createdAt' | 'updatedAt' | 'startDateTime' | 
 	syncIds?: string[];
 	participationStatuses?: Record<string, string>;
 	maxOccupancy?: number | null;
+	signUpOccupancy?: number | null;
 	resolvedContact?: ResolvedEventContact | null;
 	signUpContact?: any | null;
 	resolvedSignUpContact?: ResolvedEventContact | null;

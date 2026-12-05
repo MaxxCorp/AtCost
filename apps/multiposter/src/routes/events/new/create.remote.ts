@@ -10,7 +10,7 @@ import { commitEventChange } from '#lib/server/events/sync-commit.js';
 import { syncService } from '#lib/server/sync/service.js';
 import { parseDateTime, toZoned } from '@internationalized/date';
 import { createDefaultCampaignContent, type CampaignContent } from '@ac/validations';
-import { reconcileEventParticipantsCount } from '#lib/server/events/participants.js';
+import { reconcileEventParticipantsCount, reconcileEventSignUpCapacityIfUnoverridden } from '#lib/server/events/participants.js';
 import { extractSignUpFields } from '#lib/utils/event-signup.js';
 import * as m from '#lib/paraglide/messages.js';
 
@@ -311,6 +311,28 @@ export const createEvent = form(createEventSchema, async (data) => {
 		// Link associations for master event
 		await linkAssociations(newEvent.id);
 		await reconcileEventParticipantsCount(db, newEvent.id, { submittedCount: participantsCount });
+		await reconcileEventSignUpCapacityIfUnoverridden(db, newEvent.id);
+
+		const [verifiedCap] = await db
+			.select({
+				signUpMode: event.signUpMode,
+				signUpLimitEnabled: event.signUpLimitEnabled,
+				signUpMaxParticipants: event.signUpMaxParticipants
+			})
+			.from(event)
+			.where(eq(event.id, newEvent.id));
+		if (
+			verifiedCap &&
+			(verifiedCap.signUpMode === 'recommended' || verifiedCap.signUpMode === 'required') &&
+			verifiedCap.signUpLimitEnabled &&
+			(!verifiedCap.signUpMaxParticipants || verifiedCap.signUpMaxParticipants < 1)
+		) {
+			await db.delete(event).where(eq(event.id, newEvent.id));
+			return {
+				success: false,
+				error: m.sign_up_max_participants_required()
+			};
+		}
 
 		// Determine origin for asset generation
 		let origin: string | undefined;

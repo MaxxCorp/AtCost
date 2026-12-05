@@ -48,7 +48,11 @@
 		type KioskElementSettings
 	} from './ci/types.js';
 	import { summarizeFlyerItems } from '../../../routes/kiosks/[id]/view/summarize.remote';
-	import { getKioskSignUpText } from '#lib/utils/kiosk-signup.js';
+	import { getKioskSignUpText, isKioskEventSignUpClosed } from '#lib/utils/kiosk-signup.js';
+	import {
+		resolveEffectiveSignUpMaxParticipants,
+		computeEventContactsHeadcount
+	} from '#lib/utils/event-signup.js';
 	import type { FlyerItemSummary, FlyerDensity } from '#lib/validations/flyer.js';
 	import { resolve } from '$app/paths';
 	import { formatRecurrenceText } from '#lib/utils/format-recurrence.js';
@@ -1545,11 +1549,17 @@
 					{@const compactSignUp = getKioskSignUpText(item as any, {
 						showQrCode: Boolean(showEventQrCodes && eventQr && elementSettings.qrCodes.enabled)
 					})}
+					{@const signUpClosed = isKioskEventSignUpClosed(item as any)}
+					{@const signUpMax = resolveEffectiveSignUpMaxParticipants(item as any)}
+					{@const signUpOcc = computeEventContactsHeadcount(item as any)}
 					<div
 						class="text-[10px] text-[#222222]/85 leading-snug {itemPercentages[item.id] === undefined ? (density === 'compact' ? 'line-clamp-3' : density === 'standard' ? 'line-clamp-5' : 'line-clamp-10') : ''}"
 					>
 						{#if compactSignUp}
-							<span class="font-bold text-[#da5096] mr-1">{compactSignUp}.</span>
+							<span class="font-bold mr-1 {signUpClosed ? 'text-red-700' : 'text-[#da5096]'}">{compactSignUp}.</span>
+						{/if}
+						{#if signUpMax !== null && !signUpClosed}
+							<span class="font-semibold text-[#29235c] mr-1">({m.sign_up_capacity_status({ current: String(signUpOcc), max: String(signUpMax) })})</span>
 						{/if}
 						<span
 							class="rich-description [&>p:first-child]:inline [&>p]:mb-0 outline-hidden focus:bg-amber-50 rounded cursor-text"
@@ -1561,8 +1571,30 @@
 						</span>
 					</div>
 				{/if}
-				{#if item.tags && item.tags.length > 0}
+				{#if (item.tags && item.tags.length > 0) || (!(showDescriptions && (rawDesc || summary)) && (getKioskSignUpText(item as any, { showQrCode: Boolean(showEventQrCodes && eventQr && elementSettings.qrCodes.enabled) }) || resolveEffectiveSignUpMaxParticipants(item as any) !== null))}
 					<div class="flex items-center gap-1 flex-wrap pt-0.5">
+						{#if !(showDescriptions && (rawDesc || summary))}
+							{@const compactSignUp = getKioskSignUpText(item as any, {
+								showQrCode: Boolean(showEventQrCodes && eventQr && elementSettings.qrCodes.enabled)
+							})}
+							{@const signUpClosed = isKioskEventSignUpClosed(item as any)}
+							{@const signUpMax = resolveEffectiveSignUpMaxParticipants(item as any)}
+							{@const signUpOcc = computeEventContactsHeadcount(item as any)}
+							{#if compactSignUp}
+								<span
+									class="px-1 py-0.5 rounded border text-[8px] font-bold {signUpClosed
+										? 'bg-red-50 text-red-700 border-red-200'
+										: 'bg-[#edeff4] text-[#da5096] border-[#da5096]/30'}"
+								>
+									{compactSignUp}
+								</span>
+							{/if}
+							{#if signUpMax !== null && !signUpClosed}
+								<span class="px-1 py-0.5 rounded bg-[#e3f0ea] text-[#29235c] border border-[#40b28f]/40 text-[8px] font-semibold">
+									{m.sign_up_capacity_status({ current: String(signUpOcc), max: String(signUpMax) })}
+								</span>
+							{/if}
+						{/if}
 						{#each (item.tags ?? []).slice(0, 3) as tag, tIdx (typeof tag === 'string' ? `${tag}_${tIdx}` : tag.id || tag.name || tIdx)}
 							<span class="text-[8px] font-medium bg-[#edeff4] text-[#29235c] px-1.5 py-0.5 rounded">
 								#{typeof tag === 'string' ? tag : tag.name}
