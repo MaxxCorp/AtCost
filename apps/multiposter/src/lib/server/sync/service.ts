@@ -49,6 +49,11 @@ import {
 	createDefaultCampaignContent,
 	type CampaignContent
 } from '@ac/validations';
+import {
+	cleanupOrphanedCampaigns,
+	isEmptyCampaignContent,
+	removeItemsFromCampaignContent
+} from '../campaigns/cleanup';
 import { GoogleCalendarProvider } from './providers/google-calendar';
 import {
 	MicrosoftCalendarProvider,
@@ -964,6 +969,25 @@ export class SyncService {
 					continue;
 				}
 
+				// Unpublish any stale virtual occurrences if recurrence was removed from this event
+				if (provider.supportsNativeRecurrence !== true && !r.event.recurringEventId && eventCampaign?.content) {
+					const cItems = (eventCampaign.content as CampaignContent).items || {};
+					for (const k of Object.keys(cItems)) {
+						if (k.startsWith(`${r.event.id}_inst_`)) {
+							const syncEntry = cItems[k]?.syncs?.[config.id];
+							if (syncEntry?.externalId) {
+								itemsToSync.push({
+									id: k,
+									entityType: 'event',
+									action: 'unpublish',
+									externalId: syncEntry.externalId,
+									_priority: 1
+								} as any);
+							}
+						}
+					}
+				}
+
 				const existingMapping = eventMappingMap.get(r.event.id);
 				const itemSyncState = getItemSyncState(eventCampaign?.content, r.event.id, config.id);
 				const existingExternalId = itemSyncState?.externalId || existingMapping?.externalId;
@@ -1198,17 +1222,59 @@ export class SyncService {
 						campaignId = itemRow?.campaignId || null;
 					}
 
+					const scrubbedCampaignIds: string[] = [];
+					const scrubCampaignRecord = async (camp: typeof campaignTable.$inferSelect) => {
+						if ((camp.content as any)?.version !== 1) return;
+						const cContent = camp.content as CampaignContent;
+						let changed = false;
+						if (cContent.items?.[item.id]?.syncs?.[config.id]) {
+							delete cContent.items[item.id].syncs[config.id];
+							if (Object.keys(cContent.items[item.id].syncs).length === 0) {
+								delete cContent.items[item.id];
+							}
+							changed = true;
+						}
+						if (item.externalId && cContent.externalIds?.[item.externalId]) {
+							delete cContent.externalIds[item.externalId];
+							changed = true;
+						}
+						if (cContent.externalIds) {
+							for (const [extId, extMapping] of Object.entries(cContent.externalIds)) {
+								if (extMapping?.itemId === item.id && extMapping?.configId === config.id) {
+									delete cContent.externalIds[extId];
+									changed = true;
+								}
+							}
+						}
+						if (!changed) return;
+						if (isEmptyCampaignContent(cContent)) {
+							await db.delete(campaignTable).where(eq(campaignTable.id, camp.id));
+						} else {
+							await db.update(campaignTable).set({ content: cContent, updatedAt: new Date() }).where(eq(campaignTable.id, camp.id));
+							scrubbedCampaignIds.push(camp.id);
+						}
+					};
+
 					if (campaignId) {
 						const [camp] = await db.select().from(campaignTable).where(eq(campaignTable.id, campaignId));
-						if (camp && (camp.content as any)?.version === 1) {
-							const cContent = camp.content as CampaignContent;
-							if (cContent.items?.[item.id]?.syncs?.[config.id]) {
-								delete cContent.items[item.id].syncs[config.id];
-							}
-							if (item.externalId && cContent.externalIds?.[item.externalId]) {
-								delete cContent.externalIds[item.externalId];
-							}
-							await db.update(campaignTable).set({ content: cContent, updatedAt: new Date() }).where(eq(campaignTable.id, camp.id));
+						if (camp) await scrubCampaignRecord(camp);
+					} else {
+						const matchingCamps = await db
+							.select()
+							.from(campaignTable)
+							.where(
+								item.externalId
+									? or(
+											sql`(${campaignTable.content}->'items' ? ${item.id})`,
+											sql`(${campaignTable.content}->'externalIds' ? ${item.externalId})`
+										)
+									: sql`(${campaignTable.content}->'items' ? ${item.id})`
+							);
+						for (const camp of matchingCamps) {
+							await scrubCampaignRecord(camp);
+						}
+						if (scrubbedCampaignIds.length > 0) {
+							await cleanupOrphanedCampaigns(scrubbedCampaignIds);
 						}
 					}
 				} else if (item.action === 'sync') {
@@ -1412,6 +1478,35 @@ export class SyncService {
 
 		if (externalEvent.status === 'cancelled') {
 			if (mappedEventId) {
+				if (campWithExtId) {
+					const [existingEvent] = await db
+						.select({ id: eventTable.id })
+						.from(eventTable)
+						.where(eq(eventTable.id, mappedEventId));
+
+					if (!existingEvent) {
+						if (legacyMapping) {
+							await db.delete(syncMappingTable).where(eq(syncMappingTable.id, legacyMapping.id));
+						}
+						if ((campWithExtId.content as any)?.version === 1) {
+							const cContent = campWithExtId.content as CampaignContent;
+							removeItemsFromCampaignContent(cContent, new Set([mappedEventId]));
+							if (cContent.externalIds?.[externalEvent.externalId]) {
+								delete cContent.externalIds[externalEvent.externalId];
+							}
+							if (isEmptyCampaignContent(cContent)) {
+								await db.delete(campaignTable).where(eq(campaignTable.id, campWithExtId.id));
+							} else {
+								const deleted = await cleanupOrphanedCampaigns([campWithExtId.id]);
+								if (deleted.length === 0) {
+									await db.update(campaignTable).set({ content: cContent, updatedAt: new Date() }).where(eq(campaignTable.id, campWithExtId.id));
+								}
+							}
+						}
+						return;
+					}
+				}
+
 				await db
 					.update(eventTable)
 					.set({ status: 'cancelled', updatedAt: new Date() })
@@ -1446,15 +1541,35 @@ export class SyncService {
 				.from(eventTable)
 				.where(eq(eventTable.id, mappedEventId));
 
-			if (currentEvent) {
-				// Skip update if we just modified it locally (within last 30 seconds)
-				const timeSinceUpdate = Date.now() - currentEvent.updatedAt.getTime();
-				if (timeSinceUpdate < 30000) {
-					if (legacyMapping) {
-						await db.delete(syncMappingTable).where(eq(syncMappingTable.id, legacyMapping.id));
-					}
-					return;
+			if (!currentEvent) {
+				if (legacyMapping) {
+					await db.delete(syncMappingTable).where(eq(syncMappingTable.id, legacyMapping.id));
 				}
+				if (campWithExtId && (campWithExtId.content as any)?.version === 1) {
+					const cContent = campWithExtId.content as CampaignContent;
+					removeItemsFromCampaignContent(cContent, new Set([mappedEventId]));
+					if (cContent.externalIds?.[externalEvent.externalId]) {
+						delete cContent.externalIds[externalEvent.externalId];
+					}
+					if (isEmptyCampaignContent(cContent)) {
+						await db.delete(campaignTable).where(eq(campaignTable.id, campWithExtId.id));
+					} else {
+						const deleted = await cleanupOrphanedCampaigns([campWithExtId.id]);
+						if (deleted.length === 0) {
+							await db.update(campaignTable).set({ content: cContent, updatedAt: new Date() }).where(eq(campaignTable.id, campWithExtId.id));
+						}
+					}
+				}
+				return;
+			}
+
+			// Skip update if we just modified it locally (within last 30 seconds)
+			const timeSinceUpdate = Date.now() - currentEvent.updatedAt.getTime();
+			if (timeSinceUpdate < 30000) {
+				if (legacyMapping) {
+					await db.delete(syncMappingTable).where(eq(syncMappingTable.id, legacyMapping.id));
+				}
+				return;
 			}
 
 			const updateParts = await this.mapExternalToInternalWithContacts(externalEvent, config.userId);
@@ -2839,6 +2954,16 @@ export class SyncService {
 								}
 							}
 							continue;
+						} else if (evtRow && !evtRow.recurringEventId) {
+							const camp = campaignRowMap.get(itemId);
+							if (camp?.content) {
+								const cItems = (camp.content as CampaignContent).items || {};
+								for (const k of Object.keys(cItems)) {
+									if (k.startsWith(`${itemId}_inst_`) && cItems[k]?.syncs?.[config.id]?.externalId) {
+										expandedItemIds.push(k);
+									}
+								}
+							}
 						}
 					}
 					expandedItemIds.push(itemId);
@@ -3055,10 +3180,19 @@ export class SyncService {
 		let shouldBeSynced = syncIds.includes(config.id);
 
 		if (entityType === 'event' && shouldBeSynced) {
-			try {
-				shouldBeSynced = this.shouldSyncEventForConfig(itemRow, config, provider);
-			} catch (e) {
-				if (itemRow.status === 'tentative' || !itemRow.isPublic) shouldBeSynced = false;
+			if (isVirtual && !itemRow?.isException) {
+				const vMasterId = itemId.split('_inst_')[0];
+				const masterRecord = vMasterId ? await this.getEventRecord(vMasterId, batchContext) : null;
+				if (!masterRecord || !this.isSeriesMaster(masterRecord)) {
+					shouldBeSynced = false;
+				}
+			}
+			if (shouldBeSynced) {
+				try {
+					shouldBeSynced = this.shouldSyncEventForConfig(itemRow, config, provider);
+				} catch (e) {
+					if (itemRow.status === 'tentative' || !itemRow.isPublic) shouldBeSynced = false;
+				}
 			}
 		} else if (entityType === 'announcement' && shouldBeSynced) {
 			if (itemRow.status !== 'active' || !itemRow.isPublic) {
@@ -3289,9 +3423,17 @@ export class SyncService {
 					name: `Campaign for ${itemRow.summary || itemRow.title || itemId}`,
 					content: campContent
 				}).returning();
-				if (newCamp && !isVirtual) {
-					const table = entityType === 'event' ? eventTable : announcementTable;
-					await db.update(table).set({ campaignId: newCamp.id } as any).where(eq(table.id, itemId));
+				if (newCamp) {
+					if (batchContext?.campaigns) {
+						batchContext.campaigns.set(newCamp.id, newCamp);
+						if (masterId) batchContext.campaigns.set(masterId, newCamp);
+					}
+					if (!isVirtual) {
+						const table = entityType === 'event' ? eventTable : announcementTable;
+						await db.update(table).set({ campaignId: newCamp.id } as any).where(eq(table.id, itemId));
+					} else if (entityType === 'event' && masterId) {
+						await db.update(eventTable).set({ campaignId: newCamp.id }).where(and(eq(eventTable.id, masterId), isNull(eventTable.campaignId)));
+					}
 				}
 			}
 
@@ -3760,10 +3902,21 @@ export class SyncService {
 			let shouldBeSynced = isTargetConfig;
 
 			if (entityType === 'event' && shouldBeSynced) {
-				try {
-					shouldBeSynced = this.shouldSyncEventForConfig(itemRow, config, provider);
-				} catch (e) {
-					if (itemRow.status === 'tentative' || !itemRow.isPublic) shouldBeSynced = false;
+				if (!itemRow) {
+					shouldBeSynced = false;
+				} else if (isVirtual && !itemRow.isException) {
+					const vMasterId = itemId.split('_inst_')[0];
+					const masterRecord = vMasterId ? await this.getEventRecord(vMasterId, batchContext) : null;
+					if (!masterRecord || !this.isSeriesMaster(masterRecord)) {
+						shouldBeSynced = false;
+					}
+				}
+				if (shouldBeSynced) {
+					try {
+						shouldBeSynced = this.shouldSyncEventForConfig(itemRow, config, provider);
+					} catch (e) {
+						if (itemRow.status === 'tentative' || !itemRow.isPublic) shouldBeSynced = false;
+					}
 				}
 			} else if (entityType === 'announcement' && shouldBeSynced) {
 				const ann = itemRow;
@@ -3837,7 +3990,19 @@ export class SyncService {
 						if (campContent.externalIds?.[existingExternalId]) {
 							delete campContent.externalIds[existingExternalId];
 						}
-						await db.update(campaignTable).set({ content: campContent, updatedAt: new Date() }).where(eq(campaignTable.id, (campaign!).id));
+						if (campContent.externalIds) {
+							for (const [extId, extMapping] of Object.entries(campContent.externalIds)) {
+								if (extMapping?.itemId === itemId && extMapping?.configId === config.id) {
+									delete campContent.externalIds[extId];
+								}
+							}
+						}
+						if (isEmptyCampaignContent(campContent)) {
+							await db.delete(campaignTable).where(eq(campaignTable.id, (campaign!).id));
+							batchContext?.campaigns?.delete((campaign!).id);
+						} else {
+							await db.update(campaignTable).set({ content: campContent, updatedAt: new Date() }).where(eq(campaignTable.id, (campaign!).id));
+						}
 					}
 					if (entityType === 'event') {
 						if (isCancelled) {
@@ -3911,32 +4076,54 @@ export class SyncService {
 			const configMap = new Map(configs.map((c) => [c.id, this.rowToConfig(c)]));
 			const deletedExternalKeys = new Set<string>();
 
+			const realEventIds = eventIds.filter((id) => !id.includes('_inst_'));
+			const virtualEventIds = eventIds.filter((id) => id.includes('_inst_'));
+
 			// 1. Find campaigns containing these events or their virtual instances or child exceptions
-			const childExceptions = await db
-				.select({ id: eventTable.id })
-				.from(eventTable)
-				.where(inArray(eventTable.recurringEventId, eventIds));
+			const childExceptions = realEventIds.length > 0
+				? await db
+					.select({ id: eventTable.id })
+					.from(eventTable)
+					.where(inArray(eventTable.recurringEventId, realEventIds))
+				: [];
 			const allTargetIds = new Set([...eventIds, ...childExceptions.map((c) => c.id)]);
+			const realTargetIds = new Set([...realEventIds, ...childExceptions.map((c) => c.id)]);
+			const realCampaignLookupIds = Array.from(new Set([
+				...realTargetIds,
+				...virtualEventIds.map((v) => v.split('_inst_')[0]).filter(Boolean)
+			]));
 
-			const idList = sql.join(Array.from(allTargetIds).map((id) => sql`${id}`), sql`, `);
+			const allIdList = sql.join(Array.from(allTargetIds).map((id) => sql`${id}`), sql`, `);
+			const jsonbItemPredicate = realTargetIds.size > 0
+				? sql`EXISTS (
+						SELECT 1 FROM jsonb_object_keys(COALESCE(${campaignTable.content}->'items', '{}'::jsonb)) AS k
+						WHERE k IN (${allIdList}) OR split_part(k, '_inst_', 1) IN (${sql.join(Array.from(realTargetIds).map((id) => sql`${id}`), sql`, `)})
+					)`
+				: sql`EXISTS (
+						SELECT 1 FROM jsonb_object_keys(COALESCE(${campaignTable.content}->'items', '{}'::jsonb)) AS k
+						WHERE k IN (${allIdList})
+					)`;
 
-			const campaignsToUpdate = await db.select().from(campaignTable).where(or(
-				sql`EXISTS (
-							SELECT 1 FROM jsonb_object_keys(COALESCE(${campaignTable.content}->'items', '{}'::jsonb)) AS k
-							WHERE k IN (${idList}) OR split_part(k, '_inst_', 1) IN (${idList})
-						)`,
-						sql`${campaignTable.id} IN (
-							SELECT ${eventTable.campaignId} FROM ${eventTable}
-							WHERE ${eventTable.id} IN (${idList}) AND ${eventTable.campaignId} IS NOT NULL
-						)`
-					)
-				);
+			const campaignsToUpdate = await db.select().from(campaignTable).where(
+				realCampaignLookupIds.length > 0
+					? or(
+							jsonbItemPredicate,
+							sql`${campaignTable.id} IN (
+								SELECT ${eventTable.campaignId} FROM ${eventTable}
+								WHERE ${eventTable.id} IN (${sql.join(realCampaignLookupIds.map((id) => sql`${id}`), sql`, `)}) AND ${eventTable.campaignId} IS NOT NULL
+							)`
+						)
+					: jsonbItemPredicate
+			);
 
 			for (const camp of campaignsToUpdate) {
 				const content = camp.content as CampaignContent;
 				if (!content || content.version !== 1 || !content.items) continue;
 
-				const keysToDelete = Object.keys(content.items).filter((k) => allTargetIds.has(k) || allTargetIds.has(k.split('_inst_')[0]));
+				const keysToDelete = Object.keys(content.items).filter(
+					(k) => allTargetIds.has(k) || realTargetIds.has(k.split('_inst_')[0])
+				);
+				const keysToDeleteSet = new Set(keysToDelete);
 
 				for (const itemKey of keysToDelete) {
 					const item = content.items[itemKey];
@@ -3966,11 +4153,18 @@ export class SyncService {
 					delete content.items[itemKey];
 				}
 
+				if (content.externalIds) {
+					for (const [extId, mapping] of Object.entries(content.externalIds)) {
+						if (mapping && (keysToDeleteSet.has(mapping.itemId) || allTargetIds.has(mapping.itemId))) {
+							delete content.externalIds[extId];
+						}
+					}
+				}
+
 				await db.update(campaignTable).set({ content, updatedAt: new Date() }).where(eq(campaignTable.id, camp.id));
 			}
 
 			// 2. Also delete legacy mappings from syncMappingTable (only for real UUIDs)
-			const realEventIds = eventIds.filter((id) => !id.includes('_inst_'));
 			if (realEventIds.length > 0) {
 				for (const configRow of configs) {
 					const config = this.rowToConfig(configRow);
@@ -4028,6 +4222,185 @@ export class SyncService {
 			await invalidateEvent(realEventIds.length > 0 ? realEventIds : eventIds);
 		} catch (error: any) {
 			console.error(`[SyncService] Error in deleteEventMappings:`, error);
+		}
+	}
+
+	/**
+	 * Delete announcement mappings and unpublish external items before announcement deletion.
+	 */
+	async deleteAnnouncementMappings(userId: string, announcementIds: string[]): Promise<void> {
+		try {
+			if (!announcementIds || announcementIds.length === 0) return;
+
+			const configs = await db.select().from(syncConfigTable);
+			const configMap = new Map(configs.map((c) => [c.id, this.rowToConfig(c)]));
+			const deletedExternalKeys = new Set<string>();
+			const targetIdSet = new Set(announcementIds);
+
+			const idList = sql.join(announcementIds.map((id) => sql`${id}`), sql`, `);
+			const campaignsToUpdate = await db.select().from(campaignTable).where(
+				or(
+					sql`EXISTS (
+						SELECT 1 FROM jsonb_object_keys(COALESCE(${campaignTable.content}->'items', '{}'::jsonb)) AS k
+						WHERE k IN (${idList})
+					)`,
+					sql`${campaignTable.id} IN (
+						SELECT ${announcementTable.campaignId} FROM ${announcementTable}
+						WHERE ${announcementTable.id} IN (${idList}) AND ${announcementTable.campaignId} IS NOT NULL
+					)`
+				)
+			);
+
+			for (const camp of campaignsToUpdate) {
+				const content = camp.content as CampaignContent;
+				if (!content || content.version !== 1 || !content.items) continue;
+
+				for (const itemKey of Object.keys(content.items)) {
+					if (!targetIdSet.has(itemKey)) continue;
+					const item = content.items[itemKey];
+					if (item?.syncs) {
+						for (const [configId, syncState] of Object.entries(item.syncs)) {
+							if (syncState.externalId) {
+								const dedupeKey = `${configId}:${syncState.externalId}`;
+								const config = configMap.get(configId);
+								if (config && (config.direction === 'push' || config.direction === 'bidirectional')) {
+									if (!deletedExternalKeys.has(dedupeKey)) {
+										deletedExternalKeys.add(dedupeKey);
+										try {
+											const provider = await this.getProviderInstance(config);
+											await provider.deleteEvent(syncState.externalId);
+										} catch (delErr) {
+											console.warn(`[SyncService] Delete error on provider for announcement ${syncState.externalId}:`, delErr);
+										}
+									}
+								}
+								if (content.externalIds) {
+									delete content.externalIds[syncState.externalId];
+								}
+							}
+						}
+					}
+					delete content.items[itemKey];
+				}
+
+				if (content.externalIds) {
+					for (const [extId, mapping] of Object.entries(content.externalIds)) {
+						if (mapping && targetIdSet.has(mapping.itemId)) {
+							delete content.externalIds[extId];
+						}
+					}
+				}
+
+				await db.update(campaignTable).set({ content, updatedAt: new Date() }).where(eq(campaignTable.id, camp.id));
+			}
+
+			for (const configRow of configs) {
+				const config = this.rowToConfig(configRow);
+				const mappings = await db
+					.select()
+					.from(syncMappingTable)
+					.where(
+						and(
+							eq(syncMappingTable.syncConfigId, config.id),
+							inArray(syncMappingTable.announcementId, announcementIds)
+						)
+					);
+				if (mappings.length === 0) continue;
+
+				if (config.direction === 'push' || config.direction === 'bidirectional') {
+					try {
+						const provider = await this.getProviderInstance(config);
+						for (const mapping of mappings) {
+							const dedupeKey = `${config.id}:${mapping.externalId}`;
+							if (!deletedExternalKeys.has(dedupeKey)) {
+								deletedExternalKeys.add(dedupeKey);
+								try {
+									await provider.deleteEvent(mapping.externalId);
+								} catch (err) {
+									console.warn(`[SyncService] Failed to delete announcement ${mapping.externalId} from provider:`, err);
+								}
+							}
+						}
+					} catch (err) {
+						console.error(`[SyncService] Failed to initialize provider for announcement deletion:`, err);
+					}
+				}
+			}
+
+			await db.delete(syncMappingTable).where(inArray(syncMappingTable.announcementId, announcementIds));
+		} catch (error: any) {
+			console.error(`[SyncService] Error in deleteAnnouncementMappings:`, error);
+		}
+	}
+
+	/**
+	 * Best-effort unpublish of external provider items tracked inside campaign.content before campaign deletion.
+	 */
+	async unpublishCampaignExternalItems(campaignIds: string[]): Promise<void> {
+		if (!campaignIds || campaignIds.length === 0) return;
+		try {
+			const campaigns = await db
+				.select()
+				.from(campaignTable)
+				.where(inArray(campaignTable.id, campaignIds));
+
+			const pairs = new Map<string, { configId: string; externalId: string }>();
+			for (const camp of campaigns) {
+				const content = camp.content as CampaignContent | null;
+				if (!content || content.version !== 1) continue;
+				if (content.items) {
+					for (const item of Object.values(content.items)) {
+						if (!item?.syncs) continue;
+						for (const [configId, syncState] of Object.entries(item.syncs)) {
+							if (syncState?.externalId) {
+								pairs.set(`${configId}:${syncState.externalId}`, { configId, externalId: syncState.externalId });
+							}
+						}
+					}
+				}
+				if (content.externalIds) {
+					for (const [externalId, mapping] of Object.entries(content.externalIds)) {
+						if (externalId && mapping?.configId) {
+							pairs.set(`${mapping.configId}:${externalId}`, { configId: mapping.configId, externalId });
+						}
+					}
+				}
+			}
+
+			if (pairs.size === 0) return;
+
+			const configIds = Array.from(new Set(Array.from(pairs.values()).map((p) => p.configId)));
+			const configs = await db
+				.select()
+				.from(syncConfigTable)
+				.where(inArray(syncConfigTable.id, configIds));
+
+			const providerCache = new Map<string, SyncProvider | null>();
+			for (const row of configs) {
+				const cfg = this.rowToConfig(row);
+				if (cfg.direction !== 'push' && cfg.direction !== 'bidirectional') {
+					providerCache.set(cfg.id, null);
+					continue;
+				}
+				try {
+					providerCache.set(cfg.id, await this.getProviderInstance(cfg));
+				} catch (err) {
+					console.warn(`[SyncService] Failed to init provider ${cfg.id} during campaign unpublish:`, err);
+					providerCache.set(cfg.id, null);
+				}
+			}
+
+			for (const { configId, externalId } of pairs.values()) {
+				const provider = providerCache.get(configId);
+				if (!provider) continue;
+				try {
+					await provider.deleteEvent(externalId);
+				} catch (err) {
+					console.warn(`[SyncService] Failed to unpublish external item ${externalId} for campaign cleanup:`, err);
+				}
+			}
+		} catch (error: any) {
+			console.error(`[SyncService] Error in unpublishCampaignExternalItems:`, error);
 		}
 	}
 

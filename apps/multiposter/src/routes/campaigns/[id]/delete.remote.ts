@@ -6,6 +6,7 @@ import { campaign } from '@ac/db';
 import { getAuthenticatedUser, ensureAccess } from '#lib/server/authorization.js';
 import { listCampaigns } from '../list.remote';
 import { deleteCampaignSchema } from '#lib/validations/campaigns.js';
+import { syncService } from '#lib/server/sync/service.js';
 
 /**
  * Command: Delete one or more campaigns
@@ -14,6 +15,8 @@ import { deleteCampaignSchema } from '#lib/validations/campaigns.js';
 export const deleteCampaigns = command(deleteCampaignSchema, async (campaignIds: string[]) => {
 	const user = getAuthenticatedUser();
 	ensureAccess(user, 'campaigns');
+
+	await syncService.unpublishCampaignExternalItems(campaignIds).catch(console.error);
 
 	try {
 		await db

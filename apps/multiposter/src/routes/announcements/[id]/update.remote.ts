@@ -1,15 +1,16 @@
 import { form, requested } from '$app/server';
 import { db } from '@ac/db';
-import { announcement, announcementTag, announcementContact, announcementContactRole, tag, announcementLocation, campaign } from '@ac/db';
+import { announcement, announcementTag, announcementContact, announcementContactRole, tag, announcementLocation, campaign, event } from '@ac/db';
 import { updateAnnouncementSchema } from '#lib/validations/announcements.js';
 import { getAuthenticatedUser, ensureAccess } from '#lib/server/authorization.js';
 import { publishAnnouncementChange } from '#lib/server/realtime.js';
 import { listAnnouncements } from '../list.remote';
 import { readAnnouncement } from './read.remote';
-import { eq } from '@ac/db';
+import { eq, and, ne } from '@ac/db';
 import { syncService } from '#lib/server/sync/service.js';
 import { type Announcement, createDefaultCampaignContent, type CampaignContent } from '@ac/validations';
 import { invalidateAnnouncement } from '#lib/server/cache/index.js';
+import { isEmptyCampaignContent } from '#lib/server/campaigns/cleanup.js';
 
 
 
@@ -78,11 +79,39 @@ export const updateAnnouncement = form(updateAnnouncementSchema, async (input) =
                         content.items[announcementId] = { entityType: 'announcement', syncs: {} };
                     }
 
-                    await tx.update(campaign).set({
-                        content,
-                        updatedAt: new Date()
-                    }).where(eq(campaign.id, updatedAnnouncement.campaignId));
-                } else if (updatedAnnouncement) {
+                    if (syncIds.length === 0 && isEmptyCampaignContent(content)) {
+                        const otherAnnouncements = await tx
+                            .select({ id: announcement.id })
+                            .from(announcement)
+                            .where(and(eq(announcement.campaignId, updatedAnnouncement.campaignId), ne(announcement.id, announcementId)));
+                        const otherEvents = otherAnnouncements.length === 0
+                            ? await tx
+                                .select({ id: event.id })
+                                .from(event)
+                                .where(eq(event.campaignId, updatedAnnouncement.campaignId))
+                            : [];
+
+                        if (otherAnnouncements.length === 0 && otherEvents.length === 0) {
+                            const oldCampId = updatedAnnouncement.campaignId;
+                            await tx.update(announcement).set({ campaignId: null }).where(eq(announcement.id, announcementId));
+                            await tx.delete(campaign).where(eq(campaign.id, oldCampId));
+                        } else {
+                            await tx.update(campaign).set({
+                                content,
+                                updatedAt: new Date()
+                            }).where(eq(campaign.id, updatedAnnouncement.campaignId));
+                        }
+                    } else {
+                        const autoName = input.title && camp?.name?.startsWith('Campaign for ')
+                            ? `Campaign for ${input.title}`
+                            : undefined;
+                        await tx.update(campaign).set({
+                            content,
+                            ...(autoName && autoName !== camp?.name ? { name: autoName } : {}),
+                            updatedAt: new Date()
+                        }).where(eq(campaign.id, updatedAnnouncement.campaignId));
+                    }
+                } else if (updatedAnnouncement && syncIds.length > 0) {
                     const newContent = createDefaultCampaignContent(syncIds);
                     newContent.items[announcementId] = { entityType: 'announcement', syncs: {} };
                     const [newCampaign] = await tx.insert(campaign).values({
@@ -93,6 +122,12 @@ export const updateAnnouncement = form(updateAnnouncementSchema, async (input) =
                     if (newCampaign) {
                         await tx.update(announcement).set({ campaignId: newCampaign.id }).where(eq(announcement.id, announcementId));
                     }
+                }
+            } else if (updatedAnnouncement?.campaignId && input.title) {
+                const [camp] = await tx.select({ id: campaign.id, name: campaign.name }).from(campaign).where(eq(campaign.id, updatedAnnouncement.campaignId));
+                const expectedName = `Campaign for ${input.title}`;
+                if (camp?.name?.startsWith('Campaign for ') && camp.name !== expectedName) {
+                    await tx.update(campaign).set({ name: expectedName, updatedAt: new Date() }).where(eq(campaign.id, camp.id));
                 }
             }
 

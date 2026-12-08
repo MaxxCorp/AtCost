@@ -64,20 +64,23 @@ export const createAnnouncement = form(createAnnouncementSchema, async (input) =
             syncIds = defaultConfigs.map(c => c.id);
         }
 
-        const initialCampaignContent: CampaignContent = createDefaultCampaignContent(syncIds);
-
         await db.transaction(async (tx) => {
-            // Create Campaign for the announcement
-            const [newCampaign] = await tx.insert(campaign).values({
-                userId: user.id,
-                name: `Campaign for ${input.title}`,
-                content: initialCampaignContent
-            }).returning();
+            let newCampaignId: string | null = null;
+            let initialCampaignContent: CampaignContent | null = null;
+            if (syncIds.length > 0) {
+                initialCampaignContent = createDefaultCampaignContent(syncIds);
+                const [newCampaign] = await tx.insert(campaign).values({
+                    userId: user.id,
+                    name: `Campaign for ${input.title}`,
+                    content: initialCampaignContent
+                }).returning();
+                newCampaignId = newCampaign?.id ?? null;
+            }
 
             // Insert Announcement
             const [newAnnouncement] = await tx.insert(announcement).values({
                 userId: user.id,
-                campaignId: newCampaign?.id,
+                campaignId: newCampaignId,
                 title: input.title,
                 content: input.content,
                 isPublic: isPublic,
@@ -86,9 +89,9 @@ export const createAnnouncement = form(createAnnouncementSchema, async (input) =
             }).returning({ id: announcement.id });
 
             announcementId = newAnnouncement.id;
-            initialCampaignContent.items[announcementId] = { entityType: 'announcement', syncs: {} };
-            if (newCampaign) {
-                await tx.update(campaign).set({ content: initialCampaignContent }).where(eq(campaign.id, newCampaign.id));
+            if (newCampaignId && initialCampaignContent) {
+                initialCampaignContent.items[announcementId] = { entityType: 'announcement', syncs: {} };
+                await tx.update(campaign).set({ content: initialCampaignContent }).where(eq(campaign.id, newCampaignId));
             }
 
             // Insert Tags

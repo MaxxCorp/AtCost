@@ -8,7 +8,8 @@ import {
 	syncMapping as syncMappingTable,
 	event as eventTable,
 	announcement as announcementTable,
-	campaign as campaignTable
+	campaign as campaignTable,
+	emailCampaign as emailCampaignTable
 } from '@ac/db';
 import { eq, and, or, isNull, isNotNull, sql, inArray, count } from '@ac/db';
 import { getAuthenticatedUser, ensureAccess } from '#lib/server/authorization.js';
@@ -17,6 +18,117 @@ import {
 	createDefaultCampaignContent,
 	type CampaignContent
 } from '@ac/validations';
+import { isEmptyCampaignContent, removeItemsFromCampaignContent } from '#lib/server/campaigns/cleanup.js';
+import { syncService } from '#lib/server/sync/service.js';
+
+function campaignHasStaleRefs(
+	camp: typeof campaignTable.$inferSelect,
+	validConfigIds: Set<string>,
+	validItemRootIds: Set<string>
+): boolean {
+	const hasNoDesc = !camp.description || camp.description.trim() === '';
+	const isAutoName = typeof camp.name === 'string' && camp.name.startsWith('Campaign for ');
+	if (hasNoDesc && isAutoName && isEmptyCampaignContent(camp.content)) {
+		return true;
+	}
+
+	const content = camp.content as any;
+	if (!content || typeof content !== 'object') return false;
+
+	if (content.version === 1) {
+		if (content.targets && typeof content.targets === 'object') {
+			for (const cfgId of Object.keys(content.targets)) {
+				if (!validConfigIds.has(cfgId)) return true;
+			}
+		}
+		if (content.items && typeof content.items === 'object') {
+			for (const [itemKey, itemVal] of Object.entries(content.items) as [string, any][]) {
+				const rootId = itemKey.split('_inst_')[0];
+				if (!validItemRootIds.has(rootId)) return true;
+				if (itemVal?.syncs && typeof itemVal.syncs === 'object') {
+					for (const cfgId of Object.keys(itemVal.syncs)) {
+						if (!validConfigIds.has(cfgId)) return true;
+					}
+				}
+			}
+		}
+		if (content.externalIds && typeof content.externalIds === 'object') {
+			for (const mapping of Object.values(content.externalIds) as any[]) {
+				if (mapping?.configId && !validConfigIds.has(mapping.configId)) return true;
+				const rootId = typeof mapping?.itemId === 'string' ? mapping.itemId.split('_inst_')[0] : '';
+				if (rootId && !validItemRootIds.has(rootId)) return true;
+			}
+		}
+	} else if (Array.isArray(content.syncIds)) {
+		for (const cfgId of content.syncIds) {
+			if (!validConfigIds.has(cfgId)) return true;
+		}
+	}
+
+	return false;
+}
+
+async function collectCampaignCleanupTargets() {
+	const [validEventRows, validAnnRows, validConfigRows, allCampaigns] = await Promise.all([
+		db.select({ id: eventTable.id, campaignId: eventTable.campaignId }).from(eventTable),
+		db.select({ id: announcementTable.id, campaignId: announcementTable.campaignId }).from(announcementTable),
+		db.select({ id: syncConfigTable.id }).from(syncConfigTable),
+		db.select().from(campaignTable)
+	]);
+
+	const referencedCampaignIds = new Set<string>();
+	const validItemRootIds = new Set<string>();
+	for (const e of validEventRows) {
+		validItemRootIds.add(e.id);
+		if (e.campaignId) referencedCampaignIds.add(e.campaignId);
+	}
+	for (const a of validAnnRows) {
+		validItemRootIds.add(a.id);
+		if (a.campaignId) referencedCampaignIds.add(a.campaignId);
+	}
+	const validConfigIds = new Set(validConfigRows.map((c) => c.id));
+
+	const orphanedCampaignIds: string[] = [];
+	const staleCampaignIds: string[] = [];
+
+	for (const camp of allCampaigns) {
+		const isReferenced = referencedCampaignIds.has(camp.id);
+		const hasNoDesc = !camp.description || camp.description.trim() === '';
+		const isAutoName = typeof camp.name === 'string' && camp.name.startsWith('Campaign for ');
+
+		if (!isReferenced) {
+			const cItems = (camp.content as any)?.version === 1 ? (camp.content as any).items : null;
+			const hasDeadItemKey = cItems && typeof cItems === 'object'
+				? Object.keys(cItems).some((k) => !validItemRootIds.has(k.split('_inst_')[0]))
+				: false;
+			if (hasNoDesc && (isAutoName || isEmptyCampaignContent(camp.content) || hasDeadItemKey)) {
+				orphanedCampaignIds.push(camp.id);
+				continue;
+			}
+		}
+
+		if (campaignHasStaleRefs(camp, validConfigIds, validItemRootIds)) {
+			staleCampaignIds.push(camp.id);
+		}
+	}
+
+	const [danglingEmailRes] = await db
+		.select({ count: count() })
+		.from(emailCampaignTable)
+		.where(
+			or(
+				sql`(${emailCampaignTable.eventId} IS NOT NULL AND ${emailCampaignTable.eventId} NOT IN (SELECT ${eventTable.id} FROM ${eventTable}))`,
+				sql`(${emailCampaignTable.announcementId} IS NOT NULL AND ${emailCampaignTable.announcementId} NOT IN (SELECT ${announcementTable.id} FROM ${announcementTable}))`
+			)
+		);
+	const danglingEmailCampaigns = Number(danglingEmailRes?.count || 0);
+
+	return {
+		orphanedCampaignIds,
+		staleCampaignIds,
+		danglingEmailCampaigns
+	};
+}
 
 /**
  * Check if there is any legacy synchronization data requiring migration.
@@ -45,7 +157,18 @@ export const checkMigrationStatus = query(async () => {
 		);
 	const legacyCampaigns = Number(legacyCampRes?.count || 0);
 
-	const totalItems = syncMappings + unlinkedInstances + legacyCampaigns;
+	const cleanupTargets = await collectCampaignCleanupTargets();
+	const orphanedCampaigns = cleanupTargets.orphanedCampaignIds.length;
+	const staleCampaignSyncRefs = cleanupTargets.staleCampaignIds.length;
+	const danglingEmailCampaigns = cleanupTargets.danglingEmailCampaigns;
+
+	const totalItems =
+		syncMappings +
+		unlinkedInstances +
+		legacyCampaigns +
+		orphanedCampaigns +
+		staleCampaignSyncRefs +
+		danglingEmailCampaigns;
 	const hasLegacyData = totalItems > 0;
 
 	return {
@@ -53,7 +176,10 @@ export const checkMigrationStatus = query(async () => {
 		counts: {
 			syncMappings,
 			unlinkedInstances,
-			legacyCampaigns
+			legacyCampaigns,
+			orphanedCampaigns,
+			staleCampaignSyncRefs,
+			danglingEmailCampaigns
 		},
 		totalItems
 	};
@@ -62,7 +188,10 @@ export const checkMigrationStatus = query(async () => {
 type MigrationTask =
 	| { type: 'link_instances'; ids: string[] }
 	| { type: 'migrate_campaign'; id: string }
-	| { type: 'migrate_mapping'; id: string };
+	| { type: 'migrate_mapping'; id: string }
+	| { type: 'cleanup_orphaned_campaigns'; ids: string[] }
+	| { type: 'scrub_stale_campaigns'; ids: string[] }
+	| { type: 'cleanup_email_campaigns' };
 
 /**
  * Start a migration process.
@@ -116,6 +245,24 @@ export const startMigration = command(async () => {
 		.from(syncMappingTable);
 	for (const m of mappings) {
 		queue.push({ type: 'migrate_mapping', id: m.id });
+	}
+
+	// 4. Retroactive campaign & email_campaign leftover cleanup
+	const cleanupTargets = await collectCampaignCleanupTargets();
+	for (let i = 0; i < cleanupTargets.orphanedCampaignIds.length; i += 25) {
+		queue.push({
+			type: 'cleanup_orphaned_campaigns',
+			ids: cleanupTargets.orphanedCampaignIds.slice(i, i + 25)
+		});
+	}
+	for (let i = 0; i < cleanupTargets.staleCampaignIds.length; i += 25) {
+		queue.push({
+			type: 'scrub_stale_campaigns',
+			ids: cleanupTargets.staleCampaignIds.slice(i, i + 25)
+		});
+	}
+	if (cleanupTargets.danglingEmailCampaigns > 0) {
+		queue.push({ type: 'cleanup_email_campaigns' });
 	}
 
 	if (queue.length === 0) {
@@ -345,6 +492,121 @@ export const processMigrationBatch = command(
 						// Delete migrated sync mapping
 						await db.delete(syncMappingTable).where(eq(syncMappingTable.id, mapping.id));
 					}
+				} else if (task.type === 'cleanup_orphaned_campaigns') {
+					const safeIds: string[] = [];
+					for (const campId of task.ids) {
+						const [evRef] = await db.select({ id: eventTable.id }).from(eventTable).where(eq(eventTable.campaignId, campId)).limit(1);
+						if (evRef) continue;
+						const [annRef] = await db.select({ id: announcementTable.id }).from(announcementTable).where(eq(announcementTable.campaignId, campId)).limit(1);
+						if (annRef) continue;
+						safeIds.push(campId);
+					}
+					if (safeIds.length > 0) {
+						await syncService.unpublishCampaignExternalItems(safeIds).catch(console.error);
+						await db.delete(campaignTable).where(inArray(campaignTable.id, safeIds));
+					}
+				} else if (task.type === 'scrub_stale_campaigns') {
+					const [validEventRows, validAnnRows, validConfigRows, campaigns] = await Promise.all([
+						db.select({ id: eventTable.id }).from(eventTable),
+						db.select({ id: announcementTable.id }).from(announcementTable),
+						db.select({ id: syncConfigTable.id }).from(syncConfigTable),
+						db.select().from(campaignTable).where(inArray(campaignTable.id, task.ids))
+					]);
+
+					const validItemRootIds = new Set<string>([
+						...validEventRows.map((e) => e.id),
+						...validAnnRows.map((a) => a.id)
+					]);
+					const validConfigIds = new Set<string>(validConfigRows.map((c) => c.id));
+
+					for (const camp of campaigns) {
+						const content = camp.content as any;
+						let modified = false;
+
+						if (content && typeof content === 'object') {
+							if (content.version === 1) {
+								const v1 = content as CampaignContent;
+								if (v1.targets) {
+									for (const cfgId of Object.keys(v1.targets)) {
+										if (!validConfigIds.has(cfgId)) {
+											delete v1.targets[cfgId];
+											modified = true;
+										}
+									}
+								}
+								const deadItemKeys = new Set<string>();
+								if (v1.items) {
+									for (const [itemKey, itemVal] of Object.entries(v1.items)) {
+										const rootId = itemKey.split('_inst_')[0];
+										if (!validItemRootIds.has(rootId)) {
+											deadItemKeys.add(itemKey);
+											continue;
+										}
+										if (itemVal?.syncs) {
+											for (const cfgId of Object.keys(itemVal.syncs)) {
+												if (!validConfigIds.has(cfgId)) {
+													delete itemVal.syncs[cfgId];
+													modified = true;
+												}
+											}
+											if (Object.keys(itemVal.syncs).length === 0) {
+												delete v1.items[itemKey];
+												modified = true;
+											}
+										}
+									}
+									if (removeItemsFromCampaignContent(v1, deadItemKeys)) {
+										modified = true;
+									}
+								}
+								if (v1.externalIds) {
+									for (const [extId, mapping] of Object.entries(v1.externalIds)) {
+										const rootId = typeof mapping?.itemId === 'string' ? mapping.itemId.split('_inst_')[0] : '';
+										if ((mapping?.configId && !validConfigIds.has(mapping.configId)) || (rootId && !validItemRootIds.has(rootId))) {
+											delete v1.externalIds[extId];
+											modified = true;
+										}
+									}
+								}
+							} else if (Array.isArray(content.syncIds)) {
+								const filtered = content.syncIds.filter((id: string) => validConfigIds.has(id));
+								if (filtered.length !== content.syncIds.length) {
+									content.syncIds = filtered;
+									modified = true;
+								}
+							}
+						}
+
+						const hasNoDesc = !camp.description || camp.description.trim() === '';
+						const isAutoName = typeof camp.name === 'string' && camp.name.startsWith('Campaign for ');
+						if (isEmptyCampaignContent(content) && hasNoDesc && isAutoName) {
+							await db.delete(campaignTable).where(eq(campaignTable.id, camp.id));
+						} else if (modified) {
+							await db
+								.update(campaignTable)
+								.set({ content, updatedAt: new Date() })
+								.where(eq(campaignTable.id, camp.id));
+						}
+					}
+				} else if (task.type === 'cleanup_email_campaigns') {
+					await db
+						.update(emailCampaignTable)
+						.set({ eventId: null })
+						.where(
+							and(
+								isNotNull(emailCampaignTable.eventId),
+								sql`${emailCampaignTable.eventId} NOT IN (SELECT ${eventTable.id} FROM ${eventTable})`
+							)
+						);
+					await db
+						.update(emailCampaignTable)
+						.set({ announcementId: null })
+						.where(
+							and(
+								isNotNull(emailCampaignTable.announcementId),
+								sql`${emailCampaignTable.announcementId} NOT IN (SELECT ${announcementTable.id} FROM ${announcementTable})`
+							)
+						);
 				}
 			} catch (err: any) {
 				console.error(`[Migration] Error processing task:`, task, err);

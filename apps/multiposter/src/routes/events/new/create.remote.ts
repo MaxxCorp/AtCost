@@ -14,6 +14,8 @@ import { reconcileEventParticipantsCount, reconcileEventSignUpCapacityIfUnoverri
 import { extractSignUpFields } from '#lib/utils/event-signup.js';
 import * as m from '#lib/paraglide/messages.js';
 
+class CapacityValidationError extends Error {}
+
 export const createEvent = form(createEventSchema, async (data) => {
 	console.log('--- createEvent START ---');
 	console.log('Raw Data:', JSON.stringify(data, null, 2));
@@ -158,185 +160,188 @@ export const createEvent = form(createEventSchema, async (data) => {
             }
         }
 
-        const initialCampaignContent: CampaignContent = createDefaultCampaignContent(syncIds);
-        initialCampaignContent.items[eventId] = { entityType: 'event', syncs: {} };
+        const participantsCount = data.participantsCount !== undefined ? Number(data.participantsCount) || 0 : 0;
+        const prepMinutes = data.prepMinutes !== undefined ? Math.max(0, Number(data.prepMinutes) || 0) : 0;
+        const teardownMinutes = data.teardownMinutes !== undefined ? Math.max(0, Number(data.teardownMinutes) || 0) : 0;
+        const isUnknownPrice = data.ticketPriceUnknown !== undefined
+            ? (data.ticketPriceUnknown === 'true' || data.ticketPriceUnknown === true || data.ticketPriceUnknown === 'on')
+            : true;
 
-        // Create Campaign for the event
-        const [newCampaign] = await db.insert(campaign).values({
-            userId: user.id,
-            name: `Campaign for ${data.summary}`,
-            content: initialCampaignContent
-        } as any).returning();
+        // Helper to link associations
+        const linkAssociations = async (targetEventId: string, client: any) => {
+            // Locations
+            const locationIds = typeof data.locationIds === 'string' ? JSON.parse(data.locationIds) : data.locationIds;
+            if (locationIds && Array.isArray(locationIds) && locationIds.length > 0) {
+                const associations = (locationIds as string[]).map((locationId: string) => ({
+                    eventId: targetEventId,
+                    locationId,
+                }));
+                await client.insert(eventLocation).values(associations);
+            }
 
-		// Insert Master Event
-		console.log('Inserting event into DB...');
-		const participantsCount = data.participantsCount !== undefined ? Number(data.participantsCount) || 0 : 0;
-		const prepMinutes = data.prepMinutes !== undefined ? Math.max(0, Number(data.prepMinutes) || 0) : 0;
-		const teardownMinutes = data.teardownMinutes !== undefined ? Math.max(0, Number(data.teardownMinutes) || 0) : 0;
-		const isUnknownPrice = data.ticketPriceUnknown !== undefined
-			? (data.ticketPriceUnknown === 'true' || data.ticketPriceUnknown === true || data.ticketPriceUnknown === 'on')
-			: true;
-		const [newEvent] = await db.insert(event).values({
-			id: eventId,
-			userId: user.id,
-            campaignId: newCampaign?.id,
-			summary: data.summary,
-			description: data.description || null,
-			internalNotes: data.internalNotes || null,
-			categoryBerlinDotDe: data.categoryBerlinDotDe || null,
-			ticketPriceUnknown: isUnknownPrice,
-			ticketPrice: isUnknownPrice ? "0" : (data.ticketPrice || null),
-			currency: data.currency || 'EUR',
-			isAllDay: data.isAllDay === 'true' || data.isAllDay === true || data.isAllDay === 'on',
-			prepMinutes,
-			teardownMinutes,
-			status: data.status || 'confirmed',
-			startDateTime: start,
-			startTimeZone: data.startTimeZone || null,
-			endDateTime: end,
-			endTimeZone: data.endTimeZone || null,
-			seriesId: null,
-			recurringEventId: null,
-			isException: false,
-			recurrence: recurrenceRule ? [recurrenceRule] : null,
-			exdates: [],
-			attendees: (data.attendees as any) || null,
-			participantsCount,
-			...extractSignUpFields(data),
-			reminders: reminders as any,
-			isPublic: data.isPublic === 'true' || data.isPublic === true || data.isPublic === 'on',
-			heroImage: data.heroImage || null,
-			guestsCanInviteOthers: data.guestsCanInviteOthers === 'true' || data.guestsCanInviteOthers === true || data.guestsCanInviteOthers === 'on',
-			guestsCanModify: data.guestsCanModify === 'true' || data.guestsCanModify === true || data.guestsCanModify === 'on',
-			guestsCanSeeOtherGuests: data.guestsCanSeeOtherGuests === 'true' || data.guestsCanSeeOtherGuests === true || data.guestsCanSeeOtherGuests === 'on',
-		} as any).returning();
+            // Resources
+            const resourceIds = typeof data.resourceIds === 'string' ? JSON.parse(data.resourceIds) : data.resourceIds;
+            if (resourceIds && Array.isArray(resourceIds) && resourceIds.length > 0) {
+                const associations = (resourceIds as string[]).map((resourceId: string) => ({
+                    eventId: targetEventId,
+                    resourceId,
+                }));
+                await client.insert(eventResource).values(associations);
+            }
 
-		if (!newEvent) {
-			console.error('No event returned from insert stub');
-			error(500, 'Failed to create event');
-		}
+            // Contacts
+            const contactIds = typeof data.contactIds === 'string' ? JSON.parse(data.contactIds) : data.contactIds;
+            let partySizesMap: Record<string, number> = {};
+            if (data.contactPartySizesJson) {
+                try {
+                    partySizesMap = JSON.parse(data.contactPartySizesJson);
+                } catch { /* ignore */ }
+            }
+            let statusesMap: Record<string, string> = {};
+            if (data.contactParticipationStatusesJson) {
+                try {
+                    statusesMap = JSON.parse(data.contactParticipationStatusesJson);
+                } catch { /* ignore */ }
+            }
+            if (contactIds && Array.isArray(contactIds) && contactIds.length > 0) {
+                const associations = (contactIds as string[]).map((contactId: string) => ({
+                    eventId: targetEventId,
+                    contactId,
+                    partySize: Math.max(1, Math.trunc(Number(partySizesMap[contactId]) || 1)),
+                    ...(statusesMap[contactId] ? { participationStatus: String(statusesMap[contactId]) } : {}),
+                }));
+                await client.insert(eventContact).values(associations);
+            }
 
-		// Helper to link associations
-		const linkAssociations = async (targetEventId: string) => {
-			// Locations
-			const locationIds = typeof data.locationIds === 'string' ? JSON.parse(data.locationIds) : data.locationIds;
-			if (locationIds && Array.isArray(locationIds) && locationIds.length > 0) {
-				const associations = (locationIds as string[]).map((locationId: string) => ({
-					eventId: targetEventId,
-					locationId,
-				}));
-				await db.insert(eventLocation).values(associations);
-			}
+            // Contact Roles
+            if (data.contactRolesJson) {
+                try {
+                    const rolesMap: Record<string, string[]> = JSON.parse(data.contactRolesJson);
+                    const roleEntries: { eventId: string; contactId: string; roleId: string }[] = [];
+                    for (const [cId, roleIds] of Object.entries(rolesMap)) {
+                        if (Array.isArray(roleIds)) {
+                            for (const rId of roleIds) {
+                                roleEntries.push({ eventId: targetEventId, contactId: cId, roleId: rId });
+                            }
+                        }
+                    }
+                    if (roleEntries.length > 0) {
+                        await client.insert(eventContactRole).values(roleEntries);
+                    }
+                } catch (err) {
+                    console.error('Failed to parse or insert contact roles:', err);
+                }
+            }
 
-			// Resources
-			const resourceIds = typeof data.resourceIds === 'string' ? JSON.parse(data.resourceIds) : data.resourceIds;
-			if (resourceIds && Array.isArray(resourceIds) && resourceIds.length > 0) {
-				const associations = (resourceIds as string[]).map((resourceId: string) => ({
-					eventId: targetEventId,
-					resourceId,
-				}));
-				await db.insert(eventResource).values(associations);
-			}
+            // Tags
+            if (tagNames.length > 0) {
+                for (const name of tagNames) {
+                    let [existingTag] = await client.select().from(tag).where(eq(tag.name, name));
+                    if (!existingTag) {
+                        [existingTag] = await client.insert(tag).values({ name, userId: user.id }).returning();
+                    }
+                    if (existingTag) {
+                        await client.insert(eventTag).values({ eventId: targetEventId, tagId: existingTag.id }).onConflictDoNothing();
+                    }
+                }
+            }
 
-			// Contacts
-			const contactIds = typeof data.contactIds === 'string' ? JSON.parse(data.contactIds) : data.contactIds;
-			let partySizesMap: Record<string, number> = {};
-			if (data.contactPartySizesJson) {
-				try {
-					partySizesMap = JSON.parse(data.contactPartySizesJson);
-				} catch { /* ignore */ }
-			}
-			let statusesMap: Record<string, string> = {};
-			if (data.contactParticipationStatusesJson) {
-				try {
-					statusesMap = JSON.parse(data.contactParticipationStatusesJson);
-				} catch { /* ignore */ }
-			}
-			if (contactIds && Array.isArray(contactIds) && contactIds.length > 0) {
-				const associations = (contactIds as string[]).map((contactId: string) => ({
-					eventId: targetEventId,
-					contactId,
-					partySize: Math.max(1, Math.trunc(Number(partySizesMap[contactId]) || 1)),
-					...(statusesMap[contactId] ? { participationStatus: String(statusesMap[contactId]) } : {}),
-				}));
-				await db.insert(eventContact).values(associations);
-			}
+            // Prices
+            const rawPriceIds = data.priceIds;
+            let priceIds = [];
+            if (typeof rawPriceIds === 'string') {
+                try { priceIds = JSON.parse(rawPriceIds); } catch { priceIds = []; }
+            } else if (Array.isArray(rawPriceIds)) {
+                priceIds = rawPriceIds;
+            }
+            if (priceIds.length > 0) {
+                const associations = (priceIds as string[]).map((priceId: string) => ({
+                    eventId: targetEventId,
+                    priceId,
+                }));
+                await client.insert(eventPrice).values(associations);
+            }
+        };
 
-			// Contact Roles
-			if (data.contactRolesJson) {
-				try {
-					const rolesMap: Record<string, string[]> = JSON.parse(data.contactRolesJson);
-					const roleEntries: { eventId: string; contactId: string; roleId: string }[] = [];
-					for (const [cId, roleIds] of Object.entries(rolesMap)) {
-						if (Array.isArray(roleIds)) {
-							for (const rId of roleIds) {
-								roleEntries.push({ eventId: targetEventId, contactId: cId, roleId: rId });
-							}
-						}
-					}
-					if (roleEntries.length > 0) {
-						await db.insert(eventContactRole).values(roleEntries);
-					}
-				} catch (err) {
-					console.error('Failed to parse or insert contact roles:', err);
-				}
-			}
+        const newEvent = await db.transaction(async (tx) => {
+            let newCampaignId: string | null = null;
+            if (syncIds.length > 0) {
+                const initialCampaignContent: CampaignContent = createDefaultCampaignContent(syncIds);
+                initialCampaignContent.items[eventId] = { entityType: 'event', syncs: {} };
 
-			// Tags
-			if (tagNames.length > 0) {
-				for (const name of tagNames) {
-					let [existingTag] = await db.select().from(tag).where(eq(tag.name, name));
-					if (!existingTag) {
-						[existingTag] = await db.insert(tag).values({ name, userId: user.id }).returning();
-					}
-					if (existingTag) {
-						await db.insert(eventTag).values({ eventId: targetEventId, tagId: existingTag.id }).onConflictDoNothing();
-					}
-				}
-			}
+                const [newCampaign] = await tx.insert(campaign).values({
+                    userId: user.id,
+                    name: `Campaign for ${data.summary}`,
+                    content: initialCampaignContent
+                } as any).returning();
+                newCampaignId = newCampaign?.id ?? null;
+            }
 
-			// Prices
-			const rawPriceIds = data.priceIds;
-			let priceIds = [];
-			if (typeof rawPriceIds === 'string') {
-				try { priceIds = JSON.parse(rawPriceIds); } catch { priceIds = []; }
-			} else if (Array.isArray(rawPriceIds)) {
-				priceIds = rawPriceIds;
-			}
-			if (priceIds.length > 0) {
-				const associations = (priceIds as string[]).map((priceId: string) => ({
-					eventId: targetEventId,
-					priceId,
-				}));
-				await db.insert(eventPrice).values(associations);
-			}
-		};
+            // Insert Master Event
+            console.log('Inserting event into DB...');
+            const [insertedEvent] = await tx.insert(event).values({
+                id: eventId,
+                userId: user.id,
+                campaignId: newCampaignId,
+                summary: data.summary,
+                description: data.description || null,
+                internalNotes: data.internalNotes || null,
+                categoryBerlinDotDe: data.categoryBerlinDotDe || null,
+                ticketPriceUnknown: isUnknownPrice,
+                ticketPrice: isUnknownPrice ? "0" : (data.ticketPrice || null),
+                currency: data.currency || 'EUR',
+                isAllDay: data.isAllDay === 'true' || data.isAllDay === true || data.isAllDay === 'on',
+                prepMinutes,
+                teardownMinutes,
+                status: data.status || 'confirmed',
+                startDateTime: start,
+                startTimeZone: data.startTimeZone || null,
+                endDateTime: end,
+                endTimeZone: data.endTimeZone || null,
+                seriesId: null,
+                recurringEventId: null,
+                isException: false,
+                recurrence: recurrenceRule ? [recurrenceRule] : null,
+                exdates: [],
+                attendees: (data.attendees as any) || null,
+                participantsCount,
+                ...extractSignUpFields(data),
+                reminders: reminders as any,
+                isPublic: data.isPublic === 'true' || data.isPublic === true || data.isPublic === 'on',
+                heroImage: data.heroImage || null,
+                guestsCanInviteOthers: data.guestsCanInviteOthers === 'true' || data.guestsCanInviteOthers === true || data.guestsCanInviteOthers === 'on',
+                guestsCanModify: data.guestsCanModify === 'true' || data.guestsCanModify === true || data.guestsCanModify === 'on',
+                guestsCanSeeOtherGuests: data.guestsCanSeeOtherGuests === 'true' || data.guestsCanSeeOtherGuests === true || data.guestsCanSeeOtherGuests === 'on',
+            } as any).returning();
 
-		// Link associations for master event
-		await linkAssociations(newEvent.id);
-		await reconcileEventParticipantsCount(db, newEvent.id, { submittedCount: participantsCount });
-		await reconcileEventSignUpCapacityIfUnoverridden(db, newEvent.id);
+            if (!insertedEvent) {
+                throw new Error('Failed to create event');
+            }
 
-		const [verifiedCap] = await db
-			.select({
-				signUpMode: event.signUpMode,
-				signUpLimitEnabled: event.signUpLimitEnabled,
-				signUpMaxParticipants: event.signUpMaxParticipants
-			})
-			.from(event)
-			.where(eq(event.id, newEvent.id));
-		if (
-			verifiedCap &&
-			(verifiedCap.signUpMode === 'recommended' || verifiedCap.signUpMode === 'required') &&
-			verifiedCap.signUpLimitEnabled &&
-			(!verifiedCap.signUpMaxParticipants || verifiedCap.signUpMaxParticipants < 1)
-		) {
-			await db.delete(event).where(eq(event.id, newEvent.id));
-			return {
-				success: false,
-				error: m.sign_up_max_participants_required()
-			};
-		}
+            // Link associations for master event
+            await linkAssociations(insertedEvent.id, tx);
+            await reconcileEventParticipantsCount(tx, insertedEvent.id, { submittedCount: participantsCount });
+            await reconcileEventSignUpCapacityIfUnoverridden(tx, insertedEvent.id);
+
+            const [verifiedCap] = await tx
+                .select({
+                    signUpMode: event.signUpMode,
+                    signUpLimitEnabled: event.signUpLimitEnabled,
+                    signUpMaxParticipants: event.signUpMaxParticipants
+                })
+                .from(event)
+                .where(eq(event.id, insertedEvent.id));
+            if (
+                verifiedCap &&
+                (verifiedCap.signUpMode === 'recommended' || verifiedCap.signUpMode === 'required') &&
+                verifiedCap.signUpLimitEnabled &&
+                (!verifiedCap.signUpMaxParticipants || verifiedCap.signUpMaxParticipants < 1)
+            ) {
+                throw new CapacityValidationError(m.sign_up_max_participants_required());
+            }
+
+            return insertedEvent;
+        });
 
 		// Determine origin for asset generation
 		let origin: string | undefined;
@@ -364,6 +369,12 @@ export const createEvent = form(createEventSchema, async (data) => {
 		console.log('--- createEvent DONE ---');
 		return { success: true };
 	} catch (err: any) {
+		if (err instanceof CapacityValidationError) {
+			return {
+				success: false,
+				error: err.message
+			};
+		}
 		console.error('--- createEvent ERROR ---', err);
 		if (err?.status && err?.location) {
 			error(500, err.message);

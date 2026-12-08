@@ -1,6 +1,6 @@
 import { command, requested } from '$app/server';
 import { db } from '@ac/db';
-import { event, recurringSeries } from '@ac/db';
+import { event, recurringSeries, emailCampaign } from '@ac/db';
 import { eq, and, or, inArray, sql } from '@ac/db';
 import { listEvents } from '../list.remote';
 import { getAuthenticatedUser, ensureAccess } from '#lib/server/authorization.js';
@@ -8,6 +8,7 @@ import * as v from 'valibot';
 import { publishEventChange } from '#lib/server/realtime.js';
 import { syncService } from '#lib/server/sync/service.js';
 import { invalidateEvent } from '#lib/server/cache/index.js';
+import { cleanupOrphanedCampaigns } from '#lib/server/campaigns/cleanup.js';
 
 /**
  * Command: Delete events by ID
@@ -27,6 +28,7 @@ export const deleteEvents = command(
 		// Handle virtual instances (e.g. `${masterId}_inst_${iso}`)
 		const virtualIds = ids.filter(id => id.includes('_inst_'));
 		const realIds = ids.filter(id => !id.includes('_inst_'));
+		const candidateCampaignIds = new Set<string>();
 
 		if (deleteSeries) {
 			for (const vId of virtualIds) {
@@ -53,7 +55,7 @@ export const deleteEvents = command(
 
 					// Also check if an exception row existed in DB for this slot and clean it up
 					const [existingException] = await db
-						.select({ id: event.id })
+						.select({ id: event.id, campaignId: event.campaignId })
 						.from(event)
 						.where(
 							and(
@@ -65,8 +67,11 @@ export const deleteEvents = command(
 							)
 						);
 					if (existingException) {
+						if (existingException.campaignId) candidateCampaignIds.add(existingException.campaignId);
 						await syncService.deleteEventMappings(user.id, [existingException.id]).catch(console.error);
+						await db.update(emailCampaign).set({ eventId: null }).where(eq(emailCampaign.eventId, existingException.id));
 						await db.delete(event).where(eq(event.id, existingException.id));
+						await cleanupOrphanedCampaigns(candidateCampaignIds);
 						await invalidateEvent([existingException.id]);
 					}
 				}
@@ -132,8 +137,22 @@ export const deleteEvents = command(
 			}
 		}
 
+		// Collect campaignIds before deleting events
+		if (idsToDelete.length > 0) {
+			const campaignRows = await db
+				.select({ campaignId: event.campaignId })
+				.from(event)
+				.where(inArray(event.id, idsToDelete));
+			for (const row of campaignRows) {
+				if (row.campaignId) candidateCampaignIds.add(row.campaignId);
+			}
+		}
+
 		// Trigger sync deletion first (before local event is gone)
 		await syncService.deleteEventMappings(user.id, idsToDelete);
+		if (idsToDelete.length > 0) {
+			await db.update(emailCampaign).set({ eventId: null }).where(inArray(emailCampaign.eventId, idsToDelete));
+		}
 
 		await db
 			.delete(event)
@@ -142,6 +161,8 @@ export const deleteEvents = command(
 		if (seriesIdsToDelete.length > 0) {
 			await db.delete(recurringSeries).where(inArray(recurringSeries.id, seriesIdsToDelete));
 		}
+
+		await cleanupOrphanedCampaigns(candidateCampaignIds);
 
 		for (const mId of affectedMasterIds) {
 			await syncService.syncItems(user.id, [mId], 'event').catch(console.error);

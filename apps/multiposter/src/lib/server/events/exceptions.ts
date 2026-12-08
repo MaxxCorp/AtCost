@@ -230,6 +230,7 @@ import { getStorageProvider } from '#lib/server/blob-storage/index.js';
 import { publishEventChange } from '#lib/server/realtime.js';
 import { invalidateEvent } from '#lib/server/cache/index.js';
 import { restoreInventoryForEvents } from './sales.js';
+import { cleanupOrphanedCampaigns, migrateVirtualItemInCampaign } from '#lib/server/campaigns/cleanup.js';
 
 /**
  * Resolves an event entityId for associations.
@@ -362,6 +363,20 @@ export async function resolveEventIdForAssociations(
 	if (masterPrices.length > 0) {
 		await db.insert(eventPrice).values(
 			masterPrices.map(p => ({ eventId: created.id, priceId: p.priceId }))
+		);
+	}
+
+	if (master.campaignId) {
+		await migrateVirtualItemInCampaign(
+			db,
+			master.campaignId,
+			[
+				eventId,
+				`${masterId}_inst_${instIso}`,
+				`${masterId}_inst_${decodedIso}`,
+				`${masterId}_inst_${occurrenceTime.toISOString()}`
+			],
+			created.id
 		);
 	}
 
@@ -540,21 +555,7 @@ export async function revertMaterializedExceptions(params: {
 	await db.delete(event).where(inArray(event.id, exceptionIds));
 
 	// 7. Remove any orphaned campaign rows previously owned exclusively by deleted exceptions
-	for (const campId of candidateCampaignIds) {
-		const remainingEvents = await db
-			.select({ id: event.id })
-			.from(event)
-			.where(eq(event.campaignId, campId));
-		if (remainingEvents.length > 0) continue;
-
-		const remainingAnnouncements = await db
-			.select({ id: announcement.id })
-			.from(announcement)
-			.where(eq(announcement.campaignId, campId));
-		if (remainingAnnouncements.length > 0) continue;
-
-		await db.delete(campaign).where(eq(campaign.id, campId));
-	}
+	await cleanupOrphanedCampaigns(candidateCampaignIds);
 
 	// 8. Re-sync affected masters so non-native recurrence providers restore the standard instance
 	for (const masterId of affectedMasterIds) {

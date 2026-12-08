@@ -7,6 +7,7 @@ import {
 	event as eventTable,
 	recurringSeries as recurringSeriesTable,
 	campaign as campaignTable,
+	emailCampaign as emailCampaignTable,
 	kiosk as kioskTable
 } from '@ac/db';
 import { eq, and, isNotNull, inArray, count, sql } from '@ac/db';
@@ -15,6 +16,8 @@ import { processSeriesMigrationBatchSchema } from '#lib/validations/series-migra
 import { invalidateAllKioskViews } from '#lib/server/cache/index.js';
 import { commitEventChange } from '#lib/server/events/sync-commit.js';
 import { publishEventChange } from '#lib/server/realtime.js';
+import { cleanupOrphanedCampaigns, removeItemsFromCampaignContent } from '#lib/server/campaigns/cleanup.js';
+import type { CampaignContent } from '@ac/validations';
 
 type MigrationTask =
 	| { type: 'migrate_master'; eventId: string }
@@ -218,12 +221,18 @@ export const processSeriesMigrationBatch = command(
 						.select({
 							id: eventTable.id,
 							recurringEventId: eventTable.recurringEventId,
+							campaignId: eventTable.campaignId,
 							status: eventTable.status,
 							startDateTime: eventTable.startDateTime,
 							originalStartTime: eventTable.originalStartTime
 						})
 						.from(eventTable)
 						.where(inArray(eventTable.id, task.ids));
+
+					const candidateCampaignIds = new Set<string>();
+					for (const inst of instances) {
+						if (inst.campaignId) candidateCampaignIds.add(inst.campaignId);
+					}
 
 					// If any instance was cancelled, preserve the cancellation by adding its slot to master's exdates
 					for (const inst of instances) {
@@ -249,8 +258,36 @@ export const processSeriesMigrationBatch = command(
 						}
 					}
 
+					// Clean up pruned instance IDs from referencing campaign content
+					if (candidateCampaignIds.size > 0) {
+						const affectedCampaigns = await db
+							.select()
+							.from(campaignTable)
+							.where(inArray(campaignTable.id, Array.from(candidateCampaignIds)));
+						const prunedIdSet = new Set(task.ids);
+						for (const camp of affectedCampaigns) {
+							if ((camp.content as any)?.version === 1) {
+								const cContent = camp.content as CampaignContent;
+								if (removeItemsFromCampaignContent(cContent, prunedIdSet)) {
+									await db
+										.update(campaignTable)
+										.set({ content: cContent, updatedAt: new Date() })
+										.where(eq(campaignTable.id, camp.id));
+								}
+							}
+						}
+					}
+
+					// Null out lazy emailCampaign references before deleting instances
+					await db
+						.update(emailCampaignTable)
+						.set({ eventId: null })
+						.where(inArray(emailCampaignTable.eventId, task.ids));
+
 					// Delete redundant instance rows (cascade deletes junction tables)
 					await db.delete(eventTable).where(inArray(eventTable.id, task.ids));
+
+					await cleanupOrphanedCampaigns(candidateCampaignIds);
 				} else if (task.type === 'migrate_kiosks') {
 					const kiosks = await db.select().from(kioskTable);
 

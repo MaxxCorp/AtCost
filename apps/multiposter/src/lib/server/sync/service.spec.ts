@@ -2934,3 +2934,231 @@ describe('SyncService - Public Data Leak Prevention', () => {
 		});
 	});
 });
+
+describe('SyncService - Campaign Cleanup & Leftover Prevention', () => {
+	let service: SyncService;
+	class MockCampaignProvider {
+		providerType = 'mock-provider' as any;
+		supportedEntityTypes = ['event'];
+		initialize = vi.fn().mockResolvedValue(undefined);
+		pullEvents = vi.fn().mockResolvedValue({ events: [] });
+		pushEvent = vi.fn().mockResolvedValue({ externalId: 'ext-new-1', etag: 'etag-1' });
+		updateEvent = vi.fn().mockResolvedValue({ etag: 'etag-2' });
+		deleteEvent = vi.fn().mockResolvedValue(undefined);
+	}
+
+	beforeEach(() => {
+		vi.resetAllMocks();
+		(db.delete as any).mockReturnValue({ where: vi.fn().mockResolvedValue([]) });
+		(db.update as any).mockReturnValue({ set: vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue([]) }) });
+		vi.mocked(getEntityContacts).mockResolvedValue([]);
+		service = new SyncService();
+	});
+
+	it('deleteEventMappings with ONLY virtual instance IDs skips childExceptions UUID query and cleans campaign content', async () => {
+		const mockProvider = new MockCampaignProvider() as any;
+		service.registerProvider('mock-provider' as any, class extends MockCampaignProvider {
+			constructor() {
+				super();
+				return mockProvider;
+			}
+		} as any);
+
+		const configId = 'cfg-v-1';
+		const virtualId = '550e8400-e29b-41d4-a716-446655440000_inst_2026-10-01T10:00:00.000Z';
+		const mockConfigRow = {
+			id: configId,
+			userId: 'user-1',
+			providerId: 'prov-1',
+			providerType: 'mock-provider',
+			direction: 'push',
+			enabled: true,
+			createdAt: new Date(),
+			updatedAt: new Date()
+		};
+		const mockCampaign = {
+			id: 'camp-v-1',
+			userId: 'user-1',
+			name: 'Series Campaign',
+			content: {
+				version: 1,
+				targets: { [configId]: { enabled: true } },
+				items: {
+					[virtualId]: {
+						entityType: 'event',
+						syncs: { [configId]: { status: 'synced', externalId: 'ext-v-1' } }
+					}
+				},
+				externalIds: {
+					'ext-v-1': { itemId: virtualId, configId }
+				}
+			}
+		};
+
+		// 1. Fetch configs
+		// 2. Fetch campaigns (NO childExceptions query in between!)
+		(db.select as any)
+			.mockReturnValueOnce({ from: vi.fn().mockResolvedValueOnce([mockConfigRow]) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnValueOnce({ where: vi.fn().mockResolvedValueOnce([mockCampaign]) }) });
+
+		await service.deleteEventMappings('user-1', [virtualId]);
+
+		// Only 2 selects: configs + campaigns (no childExceptions query with non-UUID virtualId)
+		expect(db.select).toHaveBeenCalledTimes(2);
+		expect(mockProvider.deleteEvent).toHaveBeenCalledWith('ext-v-1');
+		expect((mockCampaign.content as any).items[virtualId]).toBeUndefined();
+		expect((mockCampaign.content as any).externalIds['ext-v-1']).toBeUndefined();
+		expect(db.update).toHaveBeenCalledWith(campaignTable);
+	});
+
+	it('syncSingleItem unpublish deletes the campaign when targets are empty and last synced item is removed', async () => {
+		const configId = 'cfg-unpub-1';
+		const eventId = 'evt-unpub-1';
+		const mockConfig: SyncConfig = {
+			id: configId,
+			userId: 'user-1',
+			providerId: 'prov-1',
+			providerType: 'mock-provider' as any,
+			direction: 'push',
+			enabled: true,
+			settings: {},
+			createdAt: new Date(),
+			updatedAt: new Date()
+		};
+		const mockProvider = new MockCampaignProvider() as any;
+		const eventRow: any = {
+			id: eventId,
+			summary: 'Unpublish Me',
+			status: 'confirmed',
+			isPublic: true,
+			campaignId: 'camp-empty-after',
+			startDateTime: new Date('2026-11-10T10:00:00Z'),
+			endDateTime: new Date('2026-11-10T12:00:00Z')
+		};
+		const mockCampaign: any = {
+			id: 'camp-empty-after',
+			content: {
+				version: 1,
+				targets: {},
+				items: {
+					[eventId]: {
+						entityType: 'event',
+						syncs: { [configId]: { status: 'synced', externalId: 'ext-unpub-1' } }
+					}
+				},
+				externalIds: {
+					'ext-unpub-1': { itemId: eventId, configId }
+				}
+			}
+		};
+
+		(db.select as any).mockReturnValueOnce({
+			from: vi.fn().mockReturnValueOnce({ where: vi.fn().mockResolvedValueOnce([]) })
+		});
+
+		const batchContext: any = {
+			eventRecords: new Map([[eventId, eventRow]]),
+			campaigns: new Map([['camp-empty-after', mockCampaign]])
+		};
+
+		await (service as any).syncSingleItem(mockConfig, mockProvider, eventId, 'event', batchContext);
+
+		expect(mockProvider.deleteEvent).toHaveBeenCalledWith('ext-unpub-1');
+		expect(db.delete).toHaveBeenCalledWith(campaignTable);
+		expect(batchContext.campaigns.has('camp-empty-after')).toBe(false);
+	});
+
+	it('processExternalEvent cleans up zombie campaign when mappedEventId no longer exists locally', async () => {
+		const config = { id: 'cfg-pull-1', userId: 'user-1', providerId: 'prov-1' } as any;
+		const zombieCampaign = {
+			id: 'camp-zombie',
+			name: 'Campaign for Deleted',
+			description: null,
+			content: {
+				version: 1,
+				targets: {},
+				items: {
+					'deleted-evt-1': {
+						entityType: 'event',
+						syncs: { 'cfg-pull-1': { status: 'synced', externalId: 'ext-zombie-1' } }
+					}
+				},
+				externalIds: {
+					'ext-zombie-1': { itemId: 'deleted-evt-1', configId: 'cfg-pull-1' }
+				}
+			}
+		};
+
+		// 1a. campWithExtId
+		// 1b. legacyMapping
+		// 2. currentEvent lookup -> empty (deleted)
+		(db.select as any)
+			.mockReturnValueOnce({ from: vi.fn().mockReturnValueOnce({ where: vi.fn().mockResolvedValueOnce([zombieCampaign]) }) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnValueOnce({ where: vi.fn().mockResolvedValueOnce([]) }) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnValueOnce({ where: vi.fn().mockResolvedValueOnce([]) }) });
+
+		await (service as any).processExternalEvent(config, {
+			externalId: 'ext-zombie-1',
+			summary: 'Zombie',
+			status: 'confirmed'
+		});
+
+		expect(db.update).not.toHaveBeenCalledWith(eventTable);
+		expect(db.delete).toHaveBeenCalledWith(campaignTable);
+	});
+
+	it('executeSyncItem links a newly created campaign for a virtual occurrence to its master event', async () => {
+		const configId = 'cfg-virt-1';
+		const masterId = 'master-virt-1';
+		const virtualId = `${masterId}_inst_2026-12-01T10:00:00.000Z`;
+		const mockConfig: SyncConfig = {
+			id: configId,
+			userId: 'user-1',
+			providerId: 'prov-1',
+			providerType: 'mock-provider' as any,
+			direction: 'push',
+			enabled: true,
+			settings: {},
+			createdAt: new Date(),
+			updatedAt: new Date()
+		};
+		const mockProvider = new MockCampaignProvider() as any;
+		const virtualRow: any = {
+			id: virtualId,
+			summary: 'Virtual Instance',
+			status: 'confirmed',
+			isPublic: true,
+			recurringEventId: masterId,
+			campaignId: null,
+			userId: 'user-1',
+			startDateTime: new Date('2026-12-01T10:00:00Z'),
+			endDateTime: new Date('2026-12-01T11:00:00Z')
+		};
+
+		// 1. master lookup (no campaign)
+		// 2..4 mapInternalToExternal lookups (resources, locations, tags)
+		(db.select as any)
+			.mockReturnValueOnce({ from: vi.fn().mockReturnValueOnce({ where: vi.fn().mockResolvedValueOnce([{ id: masterId, campaignId: null }]) }) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnValueOnce({ innerJoin: vi.fn().mockReturnValueOnce({ where: vi.fn().mockResolvedValueOnce([]) }) }) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnValueOnce({ innerJoin: vi.fn().mockReturnValueOnce({ where: vi.fn().mockResolvedValueOnce([]) }) }) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnValueOnce({ innerJoin: vi.fn().mockReturnValueOnce({ where: vi.fn().mockResolvedValueOnce([]) }) }) });
+
+		const newCampRow = { id: 'camp-linked-master', content: {} };
+		(db.insert as any).mockReturnValueOnce({
+			values: vi.fn().mockReturnValueOnce({
+				returning: vi.fn().mockResolvedValueOnce([newCampRow])
+			})
+		});
+
+		const batchContext: any = {
+			eventRecords: new Map([[virtualId, virtualRow]]),
+			campaigns: new Map()
+		};
+
+		await service.executeSyncItem(mockConfig, mockProvider, virtualId, 'event', batchContext);
+
+		expect(db.insert).toHaveBeenCalledWith(campaignTable);
+		expect(db.update).toHaveBeenCalledWith(eventTable);
+		expect(batchContext.campaigns.get(masterId)).toEqual(newCampRow);
+	});
+});

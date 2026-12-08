@@ -18,6 +18,9 @@
 				syncMappings: number;
 				unlinkedInstances: number;
 				legacyCampaigns: number;
+				orphanedCampaigns?: number;
+				staleCampaignSyncRefs?: number;
+				danglingEmailCampaigns?: number;
 			};
 		};
 		oncomplete: () => void;
@@ -110,6 +113,9 @@
 					<li>Sync Mappings: <strong class="text-gray-900 dark:text-gray-100">{statusData?.counts?.syncMappings ?? 0}</strong></li>
 					<li>Legacy Campaigns: <strong class="text-gray-900 dark:text-gray-100">{statusData?.counts?.legacyCampaigns ?? 0}</strong></li>
 					<li>Unlinked Series Instances: <strong class="text-gray-900 dark:text-gray-100">{statusData?.counts?.unlinkedInstances ?? 0}</strong></li>
+					<li>Orphaned Campaigns: <strong class="text-gray-900 dark:text-gray-100">{statusData?.counts?.orphanedCampaigns ?? 0}</strong></li>
+					<li>Stale Campaign Refs: <strong class="text-gray-900 dark:text-gray-100">{statusData?.counts?.staleCampaignSyncRefs ?? 0}</strong></li>
+					<li>Dangling Email Campaigns: <strong class="text-gray-900 dark:text-gray-100">{statusData?.counts?.danglingEmailCampaigns ?? 0}</strong></li>
 				</ul>
 			</div>
 

@@ -6,6 +6,7 @@ import { syncConfig } from '@ac/db';
 import { eq, and, inArray } from '@ac/db';
 import { syncService } from '#lib/server/sync/service.js';
 import { list as listSynchronizations } from '../list.remote';
+import { scrubSyncConfigFromCampaigns } from '#lib/server/campaigns/cleanup.js';
 
 /**
  * Delete a sync configuration
@@ -36,6 +37,7 @@ export const remove = command(v.string(), async (id: string) => {
 
 	// Delete (cascade will handle related records)
 	await db.delete(syncConfig).where(eq(syncConfig.id, id));
+	await scrubSyncConfigFromCampaigns([id]);
 
 	try { await requested(listSynchronizations, 20).refreshAll(); } catch { /* ignore */ }
 	void listSynchronizations().refresh();
@@ -77,6 +79,7 @@ export const removeBulk = command(v.array(v.string()), async (ids: string[]) => 
 	await db
 		.delete(syncConfig)
 		.where(inArray(syncConfig.id, ids));
+	await scrubSyncConfigFromCampaigns(ids);
 
 	try { await requested(listSynchronizations, 20).refreshAll(); } catch { /* ignore */ }
 	void listSynchronizations().refresh();

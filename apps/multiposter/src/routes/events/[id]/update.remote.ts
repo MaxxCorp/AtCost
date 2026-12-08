@@ -1,7 +1,8 @@
 import { form } from '$app/server';
 import { db } from '@ac/db';
 import { event, eventResource, eventContact, eventContactRole, eventLocation, tag, eventTag, eventPrice, recurringSeries, campaign, syncConfig } from '@ac/db';
-import { eq, and, or, ne, inArray, sql } from '@ac/db';
+import { eq, and, or, ne, isNotNull, inArray, sql } from '@ac/db';
+import { announcement } from '@ac/db';
 import { getAuthenticatedUser, ensureAccess } from '#lib/server/authorization.js';
 import { updateEventSchema } from '#lib/validations/events.js';
 import { error } from '@sveltejs/kit';
@@ -10,6 +11,7 @@ import { commitEventChange } from '#lib/server/events/sync-commit.js';
 import { syncService } from '#lib/server/sync/service.js';
 import { parseDateTime, toZoned } from '@internationalized/date';
 import { createDefaultCampaignContent, getCampaignTargetIds, type CampaignContent } from '@ac/validations';
+import { cleanupOrphanedCampaigns, isEmptyCampaignContent } from '#lib/server/campaigns/cleanup.js';
 import { hasVirtualInstanceChanged } from '#lib/server/events/exceptions.js';
 import { computeOccurrenceSignUpClosureDate } from '#lib/server/events/recurrence.js';
 import {
@@ -26,6 +28,8 @@ import {
 	parseSignUpClosureDate
 } from '#lib/utils/event-signup.js';
 import * as m from '#lib/paraglide/messages.js';
+
+class TransactionAbortError extends Error {}
 
 // Complete rewrite to support recurrence and use helper
 export const updateEvent = form(updateEventSchema, async (data) => {
@@ -233,6 +237,7 @@ export const updateEvent = form(updateEventSchema, async (data) => {
 		let oldInstanceIds: string[] = [];
 
 		let effectiveTargetId = data.id;
+		const staleVirtualKeysToDelete: string[] = [];
 
 		const txResult = await db.transaction(async (tx) => {
 			let targetId = data.id;
@@ -482,10 +487,7 @@ export const updateEvent = form(updateEventSchema, async (data) => {
 							)
 						);
 					if (berlinMainConfigs.length > 0) {
-						return {
-							success: false,
-							error: m.berlin_de_main_series_sync_not_allowed()
-						};
+						throw new TransactionAbortError(m.berlin_de_main_series_sync_not_allowed());
 					}
 				}
 
@@ -505,11 +507,40 @@ export const updateEvent = form(updateEventSchema, async (data) => {
 						content.items[targetRecord.id] = { entityType: 'event', syncs: {} };
 					}
 
-					await tx.update(campaign).set({
-						content,
-						updatedAt: new Date()
-					}).where(eq(campaign.id, targetRecord.campaignId));
-				} else {
+					if (syncIds.length === 0 && isEmptyCampaignContent(content)) {
+						const otherEvents = await tx
+							.select({ id: event.id })
+							.from(event)
+							.where(and(eq(event.campaignId, targetRecord.campaignId), ne(event.id, targetRecord.id)));
+						const otherAnnouncements = otherEvents.length === 0
+							? await tx
+								.select({ id: announcement.id })
+								.from(announcement)
+								.where(eq(announcement.campaignId, targetRecord.campaignId))
+							: [];
+
+						if (otherEvents.length === 0 && otherAnnouncements.length === 0) {
+							const oldCampId = targetRecord.campaignId;
+							await tx.update(event).set({ campaignId: null }).where(eq(event.id, targetRecord.id));
+							await tx.delete(campaign).where(eq(campaign.id, oldCampId));
+							targetRecord.campaignId = null;
+						} else {
+							await tx.update(campaign).set({
+								content,
+								updatedAt: new Date()
+							}).where(eq(campaign.id, targetRecord.campaignId));
+						}
+					} else {
+						const autoName = !targetRecord.recurringEventId && camp?.name?.startsWith('Campaign for ')
+							? `Campaign for ${targetRecord.summary}`
+							: undefined;
+						await tx.update(campaign).set({
+							content,
+							...(autoName && autoName !== camp?.name ? { name: autoName } : {}),
+							updatedAt: new Date()
+						}).where(eq(campaign.id, targetRecord.campaignId));
+					}
+				} else if (syncIds.length > 0) {
 					const newContent = createDefaultCampaignContent(syncIds);
 					newContent.items[targetRecord.id] = { entityType: 'event', syncs: {} };
 					const [newCampaign] = await tx.insert(campaign).values({
@@ -523,13 +554,32 @@ export const updateEvent = form(updateEventSchema, async (data) => {
 					}
 				}
 
-				// If master event, ensure existing recurring instances also have campaignId set
+				// If master event, ensure existing recurring instances also share its campaignId (and clean up replaced ones)
 				if (targetRecord.campaignId && !targetRecord.recurringEventId) {
 					const instanceCondition = or(
 						eq(event.recurringEventId, targetRecord.id),
 						targetRecord.seriesId ? and(eq(event.seriesId, targetRecord.seriesId), ne(event.id, targetRecord.id)) : undefined
 					);
+					const prevInstances = await tx
+						.select({ campaignId: event.campaignId })
+						.from(event)
+						.where(and(
+							instanceCondition,
+							isNotNull(event.campaignId),
+							ne(event.campaignId, targetRecord.campaignId)
+						));
+					const prevCampaignIds = prevInstances.map((p) => p.campaignId).filter((id): id is string => Boolean(id));
+
 					await tx.update(event).set({ campaignId: targetRecord.campaignId }).where(instanceCondition);
+					if (prevCampaignIds.length > 0) {
+						await cleanupOrphanedCampaigns(prevCampaignIds, tx);
+					}
+				}
+			} else if (data.summary !== undefined && targetRecord.campaignId && !targetRecord.recurringEventId) {
+				const [camp] = await tx.select({ id: campaign.id, name: campaign.name }).from(campaign).where(eq(campaign.id, targetRecord.campaignId));
+				const expectedName = `Campaign for ${targetRecord.summary}`;
+				if (camp?.name?.startsWith('Campaign for ') && camp.name !== expectedName) {
+					await tx.update(campaign).set({ name: expectedName, updatedAt: new Date() }).where(eq(campaign.id, camp.id));
 				}
 			}
 
@@ -743,12 +793,28 @@ export const updateEvent = form(updateEventSchema, async (data) => {
 				throw new Error(m.sign_up_max_participants_required());
 			}
 
-			// Clean up legacy series record if recurrence was explicitly cleared
-			if (data.recurrence === null || (Array.isArray(data.recurrence) && data.recurrence.length === 0)) {
+			// Clean up legacy series record and collect stale virtual occurrence keys if recurrence was explicitly cleared
+			const recurrenceCleared =
+				data.recurrence !== undefined &&
+				(data.recurrence === null ||
+					(Array.isArray(data.recurrence) && data.recurrence.length === 0) ||
+					updateData.recurrence === null);
+			if (recurrenceCleared) {
 				if (targetRecord.seriesId) {
 					await tx.delete(recurringSeries).where(eq(recurringSeries.id, targetRecord.seriesId));
 					await tx.update(event).set({ seriesId: null }).where(eq(event.id, targetId));
 					targetRecord.seriesId = null;
+				}
+				if (targetRecord.campaignId) {
+					const [camp] = await tx.select().from(campaign).where(eq(campaign.id, targetRecord.campaignId));
+					const cItems = (camp?.content as any)?.version === 1 ? (camp.content as CampaignContent).items : undefined;
+					if (cItems) {
+						for (const k of Object.keys(cItems)) {
+							if (k.startsWith(`${targetId}_inst_`)) {
+								staleVirtualKeysToDelete.push(k);
+							}
+						}
+					}
 				}
 			} else if (updateData.recurrence && updateData.recurrence[0] && targetRecord.seriesId) {
 				// Sync updated recurrence into legacy recurringSeries table
@@ -782,6 +848,9 @@ export const updateEvent = form(updateEventSchema, async (data) => {
 		console.log('Event updated successfully, refreshing list...');
 
 		try {
+			if (staleVirtualKeysToDelete.length > 0) {
+				await syncService.deleteEventMappings(user.id, staleVirtualKeysToDelete);
+			}
 			const syncTargets = [effectiveTargetId];
 			if (instMasterId && !syncTargets.includes(instMasterId)) {
 				syncTargets.push(instMasterId);
@@ -804,6 +873,12 @@ export const updateEvent = form(updateEventSchema, async (data) => {
 		console.log('--- updateEvent DONE ---');
 		return { success: true };
 	} catch (err: any) {
+		if (err instanceof TransactionAbortError) {
+			return {
+				success: false,
+				error: err.message
+			};
+		}
 		console.error('--- updateEvent ERROR ---', err);
 		if (err?.status && err?.location) {
 			error(500, err.message);

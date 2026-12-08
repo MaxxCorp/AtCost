@@ -1,6 +1,6 @@
 import { command } from '$app/server';
 import { db } from '@ac/db';
-import { event, recurringSeries } from '@ac/db';
+import { event, recurringSeries, emailCampaign } from '@ac/db';
 import { inArray, or, eq, and, sql } from '@ac/db';
 import { getAuthenticatedUser, ensureAccess } from '#lib/server/authorization.js';
 import * as v from 'valibot';
@@ -8,6 +8,7 @@ import { syncService } from '#lib/server/sync/service.js';
 import { getStorageProvider } from '#lib/server/blob-storage/index.js';
 import { revertMaterializedExceptions } from '#lib/server/events/exceptions.js';
 import { commitEventChange } from '#lib/server/events/sync-commit.js';
+import { cleanupOrphanedCampaigns } from '#lib/server/campaigns/cleanup.js';
 
 export const deleteEvents = command(
 	v.object({
@@ -48,6 +49,7 @@ export const deleteEvents = command(
 		const realIds = ids.filter(id => !id.includes('_inst_'));
 		const affectedMasterIds = new Set<string>();
 		const deletedVirtualExceptionIds: string[] = [];
+		const candidateCampaignIds = new Set<string>();
 
 		if (deleteSeries) {
 			for (const vId of virtualIds) {
@@ -72,7 +74,7 @@ export const deleteEvents = command(
 
 					// Also check if an exception row existed in DB for this slot and clean it up
 					const [existingException] = await db
-						.select({ id: event.id })
+						.select({ id: event.id, campaignId: event.campaignId })
 						.from(event)
 						.where(
 							and(
@@ -84,8 +86,11 @@ export const deleteEvents = command(
 							)
 						);
 					if (existingException) {
+						if (existingException.campaignId) candidateCampaignIds.add(existingException.campaignId);
 						await syncService.deleteEventMappings(user.id, [existingException.id]).catch(console.error);
+						await db.update(emailCampaign).set({ eventId: null }).where(eq(emailCampaign.eventId, existingException.id));
 						await db.delete(event).where(eq(event.id, existingException.id));
+						await cleanupOrphanedCampaigns(candidateCampaignIds);
 						deletedVirtualExceptionIds.push(existingException.id);
 					}
 				}
@@ -134,10 +139,13 @@ export const deleteEvents = command(
 					}
 					return conditions.length > 0 ? or(...conditions) : eq(table.id, '00000000-0000-0000-0000-000000000000');
 				},
-				columns: { id: true, qrCodePath: true, iCalPath: true }
+				columns: { id: true, qrCodePath: true, iCalPath: true, campaignId: true }
 			});
 
 			eventIdsToDelete = allAffectedEvents.map(e => e.id);
+			for (const e of allAffectedEvents) {
+				if (e.campaignId) candidateCampaignIds.add(e.campaignId);
+			}
 
 			// Clean up associated files from storage
 			for (const e of allAffectedEvents) {
@@ -148,6 +156,7 @@ export const deleteEvents = command(
 			// Trigger sync deletion FIRST (before local events and relations like rooms/resources are gone)
 			if (eventIdsToDelete.length > 0) {
 				await syncService.deleteEventMappings(user.id, eventIdsToDelete).catch(console.error);
+				await db.update(emailCampaign).set({ eventId: null }).where(inArray(emailCampaign.eventId, eventIdsToDelete));
 			}
 
 			// Delete from Database
@@ -157,14 +166,18 @@ export const deleteEvents = command(
 			if (seriesIds.length > 0) {
 				await db.delete(recurringSeries).where(inArray(recurringSeries.id, seriesIds));
 			}
+			await cleanupOrphanedCampaigns(candidateCampaignIds);
 		} else {
 			// Just delete the specific IDs requested
 			eventIdsToDelete = realIds;
 
 			const eventsToDelete = await db.query.event.findMany({
 				where: (table, { inArray }) => inArray(table.id, realIds),
-				columns: { id: true, qrCodePath: true, iCalPath: true, recurringEventId: true, startDateTime: true, originalStartTime: true }
+				columns: { id: true, campaignId: true, qrCodePath: true, iCalPath: true, recurringEventId: true, startDateTime: true, originalStartTime: true }
 			});
+			for (const e of eventsToDelete) {
+				if (e.campaignId) candidateCampaignIds.add(e.campaignId);
+			}
 
 			// If deleting an instance of a series, record its date in master's exdates so it doesn't resurrect
 			const physicalMasterIds = new Set<string>();
@@ -193,9 +206,11 @@ export const deleteEvents = command(
 			// Trigger sync deletion FIRST (before local events and relations like rooms/resources are gone)
 			if (eventIdsToDelete.length > 0) {
 				await syncService.deleteEventMappings(user.id, eventIdsToDelete).catch(console.error);
+				await db.update(emailCampaign).set({ eventId: null }).where(inArray(emailCampaign.eventId, realIds));
 			}
 
 			await db.delete(event).where(inArray(event.id, realIds));
+			await cleanupOrphanedCampaigns(candidateCampaignIds);
 
 			for (const mId of physicalMasterIds) {
 				await syncService.syncItems(user.id, [mId], 'event').catch(console.error);
