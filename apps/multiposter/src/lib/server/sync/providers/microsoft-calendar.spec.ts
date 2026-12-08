@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MicrosoftCalendarProvider } from './microsoft-calendar';
+import { mapRRuleToMicrosoftRecurrence } from './microsoft/recurrence';
 import type { ExternalEvent, SyncConfig } from '../types';
 
 describe('MicrosoftCalendarProvider', () => {
@@ -951,6 +952,23 @@ describe('MicrosoftCalendarProvider', () => {
 					)
 				})
 			);
+		});
+	});
+
+	describe('mapRRuleToMicrosoftRecurrence', () => {
+		it('should preserve YYYY-MM-DD endDate without rolling over to next day in positive-offset timezones', () => {
+			const mapped = mapRRuleToMicrosoftRecurrence(
+				'RRULE:FREQ=MONTHLY;BYDAY=MO;BYSETPOS=2;UNTIL=20271231T235959Z',
+				new Date('2026-10-12T16:00:00.000Z'),
+				'Europe/Berlin'
+			);
+
+			expect(mapped?.range).toEqual({
+				type: 'endDate',
+				startDate: '2026-10-12',
+				endDate: '2027-12-31',
+				recurrenceTimeZone: 'Europe/Berlin'
+			});
 		});
 	});
 });

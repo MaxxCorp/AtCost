@@ -135,7 +135,7 @@ export function mapRRuleToMicrosoftRecurrence(rruleStr: string, start: Date, sta
 
 		if (options.until) {
 			range.type = 'endDate';
-			const endDate = formatLocal(new Date(options.until), startTimeZone).split('T')[0];
+			const endDate = new Date(options.until).toISOString().split('T')[0];
 			range.endDate = endDate < startDate ? startDate : endDate;
 		} else if (options.count && typeof options.count === 'number' && options.count > 0) {
 			range.type = 'numbered';

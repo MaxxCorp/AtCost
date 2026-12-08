@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { expandRecurrence, computeOccurrenceSignUpClosureDate } from './recurrence';
 import { RRule } from '#lib/utils/rrule-compat.js';
 
@@ -118,6 +118,56 @@ describe('Recurrence Expansion', () => {
 
         expect(marchTime).toBe('16:00');
         expect(aprilTime).toBe('16:00');
+    });
+
+    describe('limitYear behavior with bounded vs unbounded rules', () => {
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it('should expand all occurrences past 1 year when UNTIL is explicitly set and limitYear is true', () => {
+            vi.useFakeTimers();
+            vi.setSystemTime(new Date('2026-12-08T12:00:00.000Z'));
+
+            // Series started Oct 2026 (2nd Monday = Oct 12, 18:00 CEST = 16:00Z), extended until 2027-12-31
+            const octStart = new Date('2026-10-12T16:00:00.000Z');
+            const octEnd = new Date('2026-10-12T17:00:00.000Z');
+            const rrule = 'FREQ=MONTHLY;BYDAY=MO;BYSETPOS=2;UNTIL=20271231T235959Z';
+
+            const instances = expandRecurrence(rrule, octStart, octEnd, 50, true, 'Europe/Berlin');
+
+            // 14 months after Oct 2026 (Nov 2026 .. Dec 2027), including Dec 13, 2027 (18:00 CET = 17:00Z)
+            expect(instances).toHaveLength(14);
+            expect(instances[instances.length - 1].date.toISOString()).toBe('2027-12-13T17:00:00.000Z');
+        });
+
+        it('should still stop at 1 year when rule has no UNTIL or COUNT and limitYear is true', () => {
+            vi.useFakeTimers();
+            vi.setSystemTime(new Date('2026-12-08T12:00:00.000Z'));
+
+            const octStart = new Date('2026-10-12T16:00:00.000Z');
+            const octEnd = new Date('2026-10-12T17:00:00.000Z');
+            const rrule = 'FREQ=MONTHLY;BYDAY=MO;BYSETPOS=2';
+
+            const instances = expandRecurrence(rrule, octStart, octEnd, 50, true, 'Europe/Berlin');
+
+            // Stops before 2027-12-08, so last occurrence is Nov 8, 2027 (13 instances: Nov 2026 .. Nov 2027)
+            expect(instances).toHaveLength(13);
+            expect(instances[instances.length - 1].date.toISOString()).toBe('2027-11-08T17:00:00.000Z');
+        });
+
+        it('should include a timed occurrence falling on the UNTIL date itself when UNTIL uses T235959Z', () => {
+            const timedStart = new Date('2027-10-11T16:00:00.000Z'); // 18:00 CEST
+            const timedEnd = new Date('2027-10-11T17:00:00.000Z');
+            // 2nd Monday of Dec 2027 is Dec 13, 2027 at 18:00 CET (17:00Z)
+            const rrule = 'FREQ=MONTHLY;BYDAY=MO;BYSETPOS=2;UNTIL=20271213T235959Z';
+
+            const instances = expandRecurrence(rrule, timedStart, timedEnd, 50, false, 'Europe/Berlin');
+
+            expect(instances).toHaveLength(2);
+            expect(instances[0].date.toISOString()).toBe('2027-11-08T17:00:00.000Z');
+            expect(instances[1].date.toISOString()).toBe('2027-12-13T17:00:00.000Z');
+        });
     });
 });
 

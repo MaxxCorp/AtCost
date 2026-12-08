@@ -88,9 +88,10 @@ export function expandRecurrence(
 ): { date: Date; end: Date | null }[] {
 	try {
 		const ruleOptions = RRule.parseString(recurrenceRule);
+		const hasExplicitBound = Boolean(ruleOptions.count || ruleOptions.until);
 
 		// Default safety limits
-		if (!ruleOptions.count && !ruleOptions.until) {
+		if (!hasExplicitBound) {
 			ruleOptions.count = limitCount;
 		}
 
@@ -115,7 +116,7 @@ export function expandRecurrence(
 		const oneYearFromNow = new Date(now.getFullYear() + 1, now.getMonth(), now.getDate());
 
 		const allDates = rruleObj.all((date: Date, i: number) => {
-			if (limitYear && date >= oneYearFromNow) return false;
+			if (limitYear && !hasExplicitBound && date >= oneYearFromNow) return false;
 			return i < limitCount * 2; // Safety break
 		});
 

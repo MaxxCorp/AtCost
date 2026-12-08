@@ -39,6 +39,12 @@
         return (d.getDay() + 6) % 7;
     }
 
+    function parseUntilDate(dateStr: string): Date {
+        return !dateStr.includes('T')
+            ? new Date(`${dateStr}T23:59:59.000Z`)
+            : new Date(dateStr);
+    }
+
     // Internal state
     let freq = $state(RRule.WEEKLY);
     let interval = $state(1);
@@ -240,7 +246,7 @@
         if (endType === "count") {
             options.count = Number(count);
         } else if (endType === "until" && untilDate) {
-            options.until = new Date(untilDate);
+            options.until = parseUntilDate(untilDate);
         }
 
         // Apply advanced fields
@@ -335,7 +341,7 @@
         if (endType === "count") {
             options.count = Number(count);
         } else if (endType === "until" && untilDate) {
-            options.until = new Date(untilDate);
+            options.until = parseUntilDate(untilDate);
         }
 
         if (freq === RRule.WEEKLY) {
