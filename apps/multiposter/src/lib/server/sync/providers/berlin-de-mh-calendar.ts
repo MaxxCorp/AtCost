@@ -10,7 +10,12 @@ import { resolveContactForEventId } from '#lib/server/contact-resolution.js';
 import { BERLIN_DE_MH_API_URL, ORG_NAME, ORG_WWW } from '$app/env/private';
 import { htmlToPlainText } from '../utils/html';
 import { formatProviderDescription } from '../utils/signup';
-import { isSeriesItem } from '#lib/utils/event-series.js';
+import {
+    planBerlinDeMhDate,
+    parseTerminregelIdsFromHtml,
+    parseActiveTermineFromHtml,
+    formatBerlinDateDE
+} from './berlin-de-mh-recurrence';
 
 /**
  * Berlin.de Marzahn-Hellersdorf Calendar sync provider
@@ -28,7 +33,7 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
     readonly supportsWebhooks = false;
     readonly supportedDirections: SyncDirection[] = ['push'];
     readonly supportedEntityTypes: ('event' | 'announcement')[] = ['event'];
-    readonly supportsNativeRecurrence = false;
+    readonly supportsNativeRecurrence = true;
     readonly defaultLanguage = 'de';
     readonly supportsNativeSignUp = false;
 
@@ -36,24 +41,27 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
         if (event.status === 'cancelled') return false;
         if (event.status === 'tentative' || !event.isPublic) return false;
 
-        // Berlin.de MH restriction: recurring event series must never be synced due to the district approval system
-        if (isSeriesItem(event)) {
-            return false;
-        }
-
         // Berlin.de restriction: dates in the past or > 365 days in the future are not allowed
         if (event.startDateTime) {
-            const start = new Date(event.startDateTime);
-            const now = new Date();
-            const end = event.endDateTime ? new Date(event.endDateTime) : start;
-            if (end.getTime() < now.getTime()) {
-                return false;
-            }
+            const hasRecurrence =
+                !event.isException &&
+                !event.recurringEventId &&
+                ((Array.isArray(event.recurrence) && event.recurrence.length > 0 && Boolean(event.recurrence[0])) ||
+                    (typeof event.recurrence === 'string' && event.recurrence.trim().length > 0));
 
-            const maxFuture = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
-            if (start.getTime() > maxFuture.getTime()) {
-                return false;
-            }
+            const plan = planBerlinDeMhDate({
+                startDateTime: new Date(event.startDateTime),
+                endDateTime: event.endDateTime ? new Date(event.endDateTime) : null,
+                startTimeZone: event.startTimeZone,
+                endTimeZone: event.endTimeZone,
+                isAllDay: Boolean(event.isAllDay),
+                recurrence: hasRecurrence ? event.recurrence : undefined,
+                exdates: Array.isArray(event.exdates) ? event.exdates : undefined,
+                exceptionOriginalStartTimes: Array.isArray(event.metadata?.exceptionOriginalStartTimes)
+                    ? event.metadata.exceptionOriginalStartTimes
+                    : undefined
+            });
+            return plan.kind !== 'empty';
         }
 
         return true;
@@ -140,6 +148,9 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
         // Step 1: Login and get session
         await this.ensureLoggedIn();
 
+        // If this is a materialized recurrence exception, detach its original date from the master event
+        await this.detachExceptionFromMaster(event);
+
         // Step 2: Create a new event
         const editId = await this.createEvent();
 
@@ -184,7 +195,10 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
         // Extract numeric editId from externalId (strip legacy prefix if present)
         const editId = externalId.replace(/^berlin-de-mh-/, '');
 
-        await this.login();
+        await this.ensureLoggedIn();
+
+        // If this is a materialized recurrence exception, ensure its original date is detached from the master event
+        await this.detachExceptionFromMaster(event);
 
         // Re-submit all tabs with the existing editId
         await this.submitStatus(editId, event);
@@ -213,7 +227,7 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
 
         const editId = externalId.replace(/^berlin-de-mh-/, '');
 
-        await this.login();
+        await this.ensureLoggedIn();
 
         const deleteUrl = `${this.baseUrl}?modul=veranstaltungen&action=delete&deleteid=${editId}`;
         const response = await this.authedFetch(deleteUrl);
@@ -372,11 +386,14 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
     }
 
     /**
-     * Make an authenticated request, following redirects manually to preserve cookies
+     * Make an authenticated request, following redirects manually to preserve cookies,
+     * retrying on 425/429 rate-limit responses, and re-logging in once on session expiry.
      */
     private async authedFetch(
         url: string,
-        options: RequestInit = {}
+        options: RequestInit = {},
+        rateLimitAttempt = 0,
+        retriedAuth = false
     ): Promise<Response> {
         if (!this.sessionCookie) throw new Error('Not logged in');
 
@@ -395,24 +412,55 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
         // Update cookie jar from response if cookies are set
         this.updateCookieJar(response.headers.getSetCookie?.() ?? []);
 
+        // Handle Berlin.de rate-limiting (425 "Einen Augenblick bitte" / 429 Too Many Requests)
+        if ((response.status === 425 || response.status === 429) && rateLimitAttempt < 3) {
+            const retryAfterHeader = response.headers.get('retry-after');
+            const parsedSeconds = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+            const backoffMs = !isNaN(parsedSeconds) && parsedSeconds > 0
+                ? Math.min(15000, parsedSeconds * 1000)
+                : 1000 * Math.pow(2, rateLimitAttempt);
+            await this.delay(backoffMs);
+            return this.authedFetch(url, options, rateLimitAttempt + 1, retriedAuth);
+        }
+
         // If redirect, follow it with our cookie jar
         if ([301, 302, 303, 307, 308].includes(response.status)) {
             const location = response.headers.get('location');
             if (location) {
-                // Prevent infinite loops or silent redirects back to login
                 if (location.includes('access=login') && !url.includes('access=login')) {
+                    if (!retriedAuth) {
+                        await this.login();
+                        return this.authedFetch(url, options, 0, true);
+                    }
                     throw new Error('Berlin.de MH Calendar: Session expired or login required (redirected to login page during request)');
                 }
 
                 const redirectUrl = location.startsWith('http')
                     ? location
                     : new URL(location, url).toString();
-                return this.authedFetch(redirectUrl, { method: 'GET' });
+                return this.authedFetch(redirectUrl, { method: 'GET' }, rateLimitAttempt, retriedAuth);
             }
         }
 
-        // Also check body content if we got a 200 OK but it's actually the login page
-        // (This happens if the server doesn't use redirects for Not Authorized)
+        // Check if server returned 200 OK with the login page instead of redirecting
+        if (
+            response.ok &&
+            !retriedAuth &&
+            !url.includes('access=login') &&
+            typeof response.clone === 'function' &&
+            (response.headers.get('content-type')?.includes('text/html') ?? true)
+        ) {
+            try {
+                const bodyPreview = await response.clone().text();
+                if (bodyPreview.includes('name=loginusername') || bodyPreview.includes('class=head>Login</th>')) {
+                    await this.login();
+                    return this.authedFetch(url, options, 0, true);
+                }
+            } catch {
+                // Ignore clone errors for non-text responses
+            }
+        }
+
         return response;
     }
 
@@ -492,9 +540,12 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
 
     /**
      * Titel & Beschreibung tab: set title and description
-     * Field names: update_name (title), update_text (description)
+     * Field names: update_name (title, min 3 chars), update_beschreibung (description, min 3 chars)
      */
     private async submitText(editId: string, event: ExternalEvent): Promise<void> {
+        const rawTitle = (event.summary || '').trim();
+        const title = rawTitle.length >= 3 ? rawTitle : (rawTitle || 'Veranstaltung').padEnd(3, '.');
+
         // Convert HTML description to readable plain text
         const rawDescription =
             formatProviderDescription(event, {
@@ -502,12 +553,13 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
                 defaultLanguage: this.defaultLanguage,
                 configLanguage: this.config?.settings?.preferredLanguage,
                 skipSignUpPrompt: this.supportsNativeSignUp,
-                fallbackDescription: event.summary
-            }) || event.summary;
-        const plainDescription = htmlToPlainText(rawDescription);
+                fallbackDescription: title
+            }) || title;
+        const trimmedDesc = htmlToPlainText(rawDescription).trim();
+        const plainDescription = trimmedDesc.length >= 3 ? trimmedDesc : title;
 
         await this.postForm(this.editUrl(editId, 'text'), {
-            update_name: event.summary,
+            update_name: title,
             update_beschreibung: plainDescription
         });
     }
@@ -645,10 +697,10 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
         const data: Record<string, string> = {};
 
         if (contact?.name) {
-            data.update_va_ap = contact.name;
+            data.update_va_ap = contact.name.slice(0, 200);
         }
         if (contact?.phone) {
-            data.update_va_telefon = contact.phone;
+            data.update_va_telefon = contact.phone.slice(0, 40);
         }
 
         if (Object.keys(data).length > 0) {
@@ -745,7 +797,7 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
         const data: Record<string, string> = {};
 
         if (venue?.phone) {
-            data.update_vo_telefon = venue.phone;
+            data.update_vo_telefon = venue.phone.slice(0, 40);
         }
 
         if (Object.keys(data).length > 0) {
@@ -754,47 +806,221 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
     }
 
     /**
-     * Termine tab: two-step process
-     *   1. Select "single date" mode (update_terminmodus=1) and submit with übernehmen
-     *   2. Submit the actual date/time with neuer_termin=1
+     * Termine tab: supports single events, bounded/unbounded recurring rules,
+     * multi-weekday weekly rules, exdates/exceptions, and individual-date fallback.
      *
-     * All times are converted to Europe/Berlin timezone.
+     * All dates/times are evaluated and formatted in Europe/Berlin timezone.
      */
     private async submitDate(editId: string, event: ExternalEvent): Promise<void> {
         if (!event.startDateTime) return;
 
-        const dateUrl = this.editUrl(editId, 'date');
+        const hasRecurrence =
+            !event.metadata?.isException &&
+            !event.metadata?.recurringEventId &&
+            Array.isArray(event.recurrence) &&
+            event.recurrence.length > 0;
 
-        // Clear any existing dates to prevent duplicate schedules on updates
-        await this.authedFetch(`${dateUrl}&remove_termin_all=1`);
-        await this.delay(300);
-
-        // Step 1: set terminmodus to single date
-        await this.postForm(dateUrl, {
-            update_terminmodus: '1'
+        const plan = planBerlinDeMhDate({
+            startDateTime: event.startDateTime,
+            endDateTime: event.endDateTime ?? null,
+            startTimeZone: event.startTimeZone,
+            endTimeZone: event.endTimeZone,
+            isAllDay: Boolean(event.isAllDay),
+            recurrence: hasRecurrence ? event.recurrence : undefined,
+            exdates: Array.isArray(event.metadata?.exdates) ? event.metadata.exdates : undefined,
+            exceptionOriginalStartTimes: Array.isArray(event.metadata?.exceptionOriginalStartTimes)
+                ? event.metadata.exceptionOriginalStartTimes
+                : undefined
         });
 
-        // Step 2: submit date and time (converted to Berlin timezone)
-        const startBerlin = this.convertToBerlinTime(event.startDateTime, event.startTimeZone);
-
-        const dateData: Record<string, string> = {
-            neuer_termin: '1',
-            datetag_von: this.formatDateDE(startBerlin),
-            uhrzeit_von: this.formatTime(startBerlin)
-        };
-
-        if (event.endDateTime) {
-            const endBerlin = this.convertToBerlinTime(event.endDateTime, event.endTimeZone);
-            dateData.uhrzeit_bis_nutzen = '1';
-            dateData.uhrzeit_bis = this.formatTime(endBerlin);
+        if (plan.kind === 'empty') {
+            throw new Error(`Berlin.de restriction: ${plan.reason}`);
         }
 
-        const response = await this.postForm(dateUrl, dateData);
-        const html = await response.text();
+        const dateUrl = this.editUrl(editId, 'date');
 
-        // Check for the system restriction message in the HTML
-        if (html.includes('Es wurden keine gültigen Termine ausgewählt') || html.includes('Vergangenheit') && html.includes('gelöscht') || html.includes('365 Tage') && html.includes('Zukunft')) {
-            throw new Error('Berlin.de restriction: Es wurden keine gültigen Termine ausgewählt. Termine in der Vergangenheit oder mehr als 365 Tage in der Zukunft sind nicht zulässig.');
+        // Clear all existing active Termine and inspect HTML for existing Terminregeln
+        const clearRes = await this.authedFetch(`${dateUrl}&remove_termin_all=1`);
+        const clearHtml = await clearRes.text();
+        await this.delay(300);
+
+        const existingRuleIds = parseTerminregelIdsFromHtml(clearHtml);
+        for (const ruleId of existingRuleIds) {
+            await this.authedFetch(`${dateUrl}&remove_terminregel=${ruleId}`);
+            await this.delay(250);
+        }
+
+        const assertNoDateErrors = (html: string) => {
+            if (
+                html.includes('Es sind Fehler aufgetreten') ||
+                html.includes('in der Vergangenheit endet') ||
+                html.includes('Es wurden keine gültigen Termine ausgewählt') ||
+                (html.includes('Vergangenheit') && html.includes('gelöscht')) ||
+                (html.includes('365 Tage') && html.includes('Zukunft'))
+            ) {
+                throw new Error(
+                    'Berlin.de restriction: Es wurden keine gültigen Termine ausgewählt. Termine in der Vergangenheit oder mehr als 365 Tage in der Zukunft sind nicht zulässig.'
+                );
+            }
+        };
+
+        if (plan.kind === 'single') {
+            await this.postForm(dateUrl, { update_terminmodus: '1' });
+            await this.delay(300);
+
+            const dateData: Record<string, string> = {
+                neuer_termin: '1',
+                datetag_von: plan.date,
+                uhrzeit_von: plan.startTime
+            };
+            if (plan.endTime) {
+                dateData.uhrzeit_bis_nutzen = '1';
+                dateData.uhrzeit_bis = plan.endTime;
+            }
+
+            const response = await this.postForm(dateUrl, dateData);
+            const html = await response.text();
+            assertNoDateErrors(html);
+            return;
+        }
+
+        if (plan.kind === 'individual_dates') {
+            if (plan.truncated) {
+                console.warn(`[Berlin.de MH Calendar] Individual-date fallback truncated at ${plan.dates.length} dates for event ${editId}`);
+            }
+            await this.postForm(dateUrl, { update_terminmodus: '1' });
+            await this.delay(300);
+
+            let lastHtml = '';
+            for (const d of plan.dates) {
+                const dateData: Record<string, string> = {
+                    neuer_termin: '1',
+                    datetag_von: d.date,
+                    uhrzeit_von: d.startTime
+                };
+                if (d.endTime) {
+                    dateData.uhrzeit_bis_nutzen = '1';
+                    dateData.uhrzeit_bis = d.endTime;
+                }
+                const response = await this.postForm(dateUrl, dateData);
+                lastHtml = await response.text();
+                await this.delay(300);
+            }
+            if (lastHtml) {
+                assertNoDateErrors(lastHtml);
+            }
+            return;
+        }
+
+        if (plan.kind === 'rules') {
+            await this.postForm(dateUrl, { update_terminmodus: plan.terminmodus });
+            await this.delay(300);
+
+            for (const rule of plan.rules) {
+                const ruleData: Record<string, string> = {
+                    neue_terminregel: '1',
+                    terminregel: rule.terminregel,
+                    daterefdatum: rule.daterefdatum,
+                    daterefende: rule.daterefende,
+                    uhrzeit_von: rule.startTime
+                };
+                if (rule.endTime) {
+                    ruleData.uhrzeit_bis_nutzen = '1';
+                    ruleData.uhrzeit_bis = rule.endTime;
+                }
+                await this.postForm(dateUrl, ruleData);
+                await this.delay(300);
+            }
+
+            const processRes = await this.authedFetch(`${dateUrl}&process_rules`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: ''
+            });
+            const processHtml = await processRes.text();
+            assertNoDateErrors(processHtml);
+
+            if (plan.excludeDatesDE.length > 0) {
+                await this.removeMatchingActiveTermine(editId, processHtml, plan.excludeDatesDE);
+            }
+            return;
+        }
+
+        if (plan.kind === 'weekly_special') {
+            await this.postForm(dateUrl, { update_terminmodus: '4' });
+            await this.delay(300);
+
+            const specialData: Record<string, string> = {
+                neue_terminregel: '1',
+                daterefdatum: plan.daterefdatum,
+                daterefende: plan.daterefende
+            };
+            for (const dayIdx of plan.weekdays) {
+                specialData[`terminregel_spezial[${dayIdx}]`] = '1';
+                specialData[`uhrzeit_von_spezial[${dayIdx}]`] = plan.startTime;
+                if (plan.endTime) {
+                    specialData[`uhrzeit_bis_nutzen_spezial_${dayIdx}`] = '1';
+                    specialData[`uhrzeit_bis_spezial[${dayIdx}]`] = plan.endTime;
+                }
+            }
+
+            await this.postForm(dateUrl, specialData);
+            await this.delay(300);
+
+            const processRes = await this.authedFetch(`${dateUrl}&process_rules`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: ''
+            });
+            const processHtml = await processRes.text();
+            assertNoDateErrors(processHtml);
+
+            if (plan.excludeDatesDE.length > 0) {
+                await this.removeMatchingActiveTermine(editId, processHtml, plan.excludeDatesDE);
+            }
+        }
+    }
+
+    /**
+     * Removes materialized occurrences matching `excludeDatesDE` (DD.MM.YYYY) from Aktive Termine.
+     */
+    private async removeMatchingActiveTermine(
+        editId: string,
+        dateTabHtml: string,
+        excludeDatesDE: string[]
+    ): Promise<void> {
+        const excludeSet = new Set(excludeDatesDE);
+        const activeTermine = parseActiveTermineFromHtml(dateTabHtml);
+        const dateUrl = this.editUrl(editId, 'date');
+
+        for (const item of activeTermine) {
+            if (excludeSet.has(item.dateDE)) {
+                await this.authedFetch(`${dateUrl}&remove_termin=${item.terminId}`);
+                await this.delay(250);
+            }
+        }
+    }
+
+    /**
+     * When pushing/updating a materialized recurrence exception, remove its original occurrence
+     * date from the master event's Aktive Termine on Berlin.de so it does not appear twice.
+     */
+    private async detachExceptionFromMaster(event: ExternalEvent): Promise<void> {
+        const meta = event.metadata;
+        if (!meta?.isException || !meta?.masterExternalId || !meta?.originalStartTime?.dateTime) {
+            return;
+        }
+        try {
+            const masterEditId = String(meta.masterExternalId).replace(/^berlin-de-mh-/, '');
+            const origDate = new Date(meta.originalStartTime.dateTime);
+            if (!masterEditId || isNaN(origDate.getTime())) return;
+
+            const origDateDE = formatBerlinDateDE(origDate);
+            const res = await this.authedFetch(this.editUrl(masterEditId, 'date'));
+            const html = await res.text();
+            await this.removeMatchingActiveTermine(masterEditId, html, [origDateDE]);
+        } catch (err) {
+            console.warn('[Berlin.de MH Calendar] Failed to detach exception date from master event:', err);
         }
     }
 
@@ -916,54 +1142,5 @@ export class BerlinDeMhCalendarProvider implements SyncProvider {
         const price = event.ticketPrice ?? event.metadata?.ticketPrice;
         const { isFree } = parsePricing(price);
         return isFree;
-    }
-
-    /**
-     * Convert a Date to Europe/Berlin timezone
-     */
-    private convertToBerlinTime(date: Date, sourceTimezone?: string): Date {
-        try {
-            // Format the date in Berlin timezone to get the local components
-            const berlinFormatter = new Intl.DateTimeFormat('en-CA', {
-                timeZone: 'Europe/Berlin',
-                year: 'numeric',
-                month: '2-digit',
-                day: '2-digit',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-                hour12: false
-            });
-
-            const parts = berlinFormatter.formatToParts(date);
-            const get = (type: string) => parts.find((p) => p.type === type)?.value || '0';
-
-            return new Date(
-                parseInt(get('year')),
-                parseInt(get('month')) - 1,
-                parseInt(get('day')),
-                parseInt(get('hour')),
-                parseInt(get('minute')),
-                parseInt(get('second'))
-            );
-        } catch {
-            // Fallback: return as-is
-            return date;
-        }
-    }
-
-    /** Format date as DD.MM.YYYY */
-    private formatDateDE(date: Date): string {
-        const dd = String(date.getDate()).padStart(2, '0');
-        const mm = String(date.getMonth() + 1).padStart(2, '0');
-        const yyyy = date.getFullYear();
-        return `${dd}.${mm}.${yyyy}`;
-    }
-
-    /** Format time as HH:MM */
-    private formatTime(date: Date): string {
-        const hh = String(date.getHours()).padStart(2, '0');
-        const mm = String(date.getMinutes()).padStart(2, '0');
-        return `${hh}:${mm}`;
     }
 }

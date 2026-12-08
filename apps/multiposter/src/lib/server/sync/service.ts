@@ -79,7 +79,7 @@ import {
 
 import { publishEventChange } from '../realtime';
 import { invalidateEvent } from '#lib/server/cache/index.js';
-import { expandRecurrence, computeOccurrenceSignUpClosureDate } from '#lib/server/events/recurrence.js';
+import { expandRecurrence, expandRecurrenceRange, expandRecurrenceFrom, computeOccurrenceSignUpClosureDate } from '#lib/server/events/recurrence.js';
 import {
 	buildEventSignUpUrl,
 	DEFAULT_SYNC_PREFERRED_LANGUAGE,
@@ -390,9 +390,24 @@ export class SyncService {
 		const end = event.endDateTime ? new Date(event.endDateTime) : start;
 		const now = new Date();
 
+		const rruleStr = isMaster
+			? (Array.isArray(event.recurrence) && event.recurrence[0] && typeof event.recurrence[0] === 'string'
+				? event.recurrence[0]
+				: typeof event.recurrence === 'string' && event.recurrence.trim().length > 0
+					? event.recurrence.trim()
+					: null)
+			: null;
+		const exdates = Array.isArray(event.exdates) ? (event.exdates as string[]) : undefined;
+
 		const excludePast = settings.excludePastEvents === true || settings.excludePastEvents === 'true';
 		if (excludePast && end && end.getTime() < now.getTime()) {
-			return false;
+			if (!rruleStr || !start) {
+				return false;
+			}
+			const upcoming = expandRecurrenceFrom(rruleStr, start, end, now, 1, event.startTimeZone, exdates, true);
+			if (upcoming.length === 0) {
+				return false;
+			}
 		}
 
 		const rangeMode = settings.rangeMode || 'all';
@@ -404,20 +419,41 @@ export class SyncService {
 
 			if (start && end) {
 				if (end.getTime() < windowStart.getTime() || start.getTime() > windowEnd.getTime()) {
-					return false;
+					if (!rruleStr || expandRecurrenceRange(rruleStr, start, end, windowStart, windowEnd, event.startTimeZone, exdates, true, 1).length === 0) {
+						return false;
+					}
 				}
 			}
 		} else if (rangeMode === 'fixed') {
-			if (settings.startDate && start) {
-				const fixedStart = new Date(settings.startDate);
-				if (end && end.getTime() < fixedStart.getTime()) {
-					return false;
+			const fixedStart = settings.startDate ? new Date(settings.startDate) : null;
+			const fixedEnd = settings.endDate ? new Date(settings.endDate) : null;
+
+			if (rruleStr && start && (fixedStart || fixedEnd)) {
+				const masterMissesStart = Boolean(fixedStart && end && end.getTime() < fixedStart.getTime());
+				const masterMissesEnd = Boolean(fixedEnd && start.getTime() > fixedEnd.getTime());
+				if (masterMissesStart || masterMissesEnd) {
+					let hasOccurrenceInRange = false;
+					if (fixedStart && fixedEnd) {
+						hasOccurrenceInRange = expandRecurrenceRange(rruleStr, start, end, fixedStart, fixedEnd, event.startTimeZone, exdates, true, 1).length > 0;
+					} else if (fixedStart) {
+						hasOccurrenceInRange = expandRecurrenceFrom(rruleStr, start, end, fixedStart, 1, event.startTimeZone, exdates, true).length > 0;
+					} else if (fixedEnd) {
+						hasOccurrenceInRange = expandRecurrenceRange(rruleStr, start, end, start, fixedEnd, event.startTimeZone, exdates, true, 1).length > 0;
+					}
+					if (!hasOccurrenceInRange) {
+						return false;
+					}
 				}
-			}
-			if (settings.endDate && end) {
-				const fixedEnd = new Date(settings.endDate);
-				if (start && start.getTime() > fixedEnd.getTime()) {
-					return false;
+			} else {
+				if (fixedStart && start) {
+					if (end && end.getTime() < fixedStart.getTime()) {
+						return false;
+					}
+				}
+				if (fixedEnd && end) {
+					if (start && start.getTime() > fixedEnd.getTime()) {
+						return false;
+					}
 				}
 			}
 		} else if (rangeMode === 'next_week' || rangeMode === 'this_week' || rangeMode === 'next_month' || rangeMode === 'this_month') {
@@ -429,7 +465,9 @@ export class SyncService {
 
 			if (calRange && start && end) {
 				if (end.getTime() < calRange.start.getTime() || start.getTime() > calRange.end.getTime()) {
-					return false;
+					if (!rruleStr || expandRecurrenceRange(rruleStr, start, end, calRange.start, calRange.end, event.startTimeZone, exdates, true, 1).length === 0) {
+						return false;
+					}
 				}
 			}
 		}
@@ -2452,6 +2490,31 @@ export class SyncService {
 			roomBookingsManagedByResourceProvider = await this.canUseDirectMicrosoftRoomBooking(config, batchContext);
 		}
 
+		let exceptionOriginalStartTimes: string[] | undefined = undefined;
+		if (
+			providerId === 'berlin-de-mh-calendar' &&
+			recurrenceRules &&
+			recurrenceRules.length > 0 &&
+			internal.id &&
+			!isVirtual &&
+			!isException
+		) {
+			try {
+				const childExceptions = await db
+					.select({ originalStartTime: eventTable.originalStartTime })
+					.from(eventTable)
+					.where(eq(eventTable.recurringEventId, internal.id));
+				const times = childExceptions
+					.map((c) => (c.originalStartTime as any)?.dateTime)
+					.filter((dt): dt is string => typeof dt === 'string' && dt.trim().length > 0);
+				if (times.length > 0) {
+					exceptionOriginalStartTimes = times;
+				}
+			} catch {
+				// Ignore in partial test mocks
+			}
+		}
+
 		return {
 			externalId: '',
 			providerId,
@@ -2491,6 +2554,7 @@ export class SyncService {
 				registrationRequired: isEvent ? internal.signUpMode === 'required' : undefined,
 				signUpMode: isEvent ? (internal.signUpMode ?? 'off') : undefined,
 				exdates: Array.isArray(internal.exdates) && internal.exdates.length > 0 ? internal.exdates : undefined,
+				...(exceptionOriginalStartTimes ? { exceptionOriginalStartTimes } : {}),
 				recurringEventId: internal.recurringEventId ?? undefined,
 				isException: Boolean(internal.isException) || undefined,
 				originalStartTime: internal.originalStartTime ?? undefined,

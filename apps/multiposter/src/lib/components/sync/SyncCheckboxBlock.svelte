@@ -22,15 +22,29 @@
     const query = list();
     const configs = $derived(query.current?.data ?? []);
 
+    function isSeriesExcludedByConfig(config: any): boolean {
+        const s = config?.settings;
+        return Boolean(
+            s?.excludeSeries === true ||
+            s?.excludeSeries === 'true' ||
+            s?.syncSeriesMode === 'exclude'
+        );
+    }
+
+    function isSeriesBlockedForConfig(config: any): boolean {
+        return config?.providerType === 'berlin-de-main-calendar' || isSeriesExcludedByConfig(config);
+    }
+
     let prevIsSeries = false;
     $effect(() => {
         if (isSeries && !prevIsSeries && configs.length > 0) {
-            const berlinConfigs = configs.filter((c: any) => c.providerType === 'berlin-de-mh-calendar' || c.providerType === 'berlin-de-main-calendar');
-            const berlinIds = berlinConfigs.map((c: any) => c.id);
-            const hasBerlinSelected = selectedIds.some(id => berlinIds.includes(id));
-            if (hasBerlinSelected) {
-                selectedIds = selectedIds.filter(id => !berlinIds.includes(id));
-                toast.error(m.berlin_de_series_sync_not_allowed());
+            const blockedConfigs = configs.filter((c: any) => isSeriesBlockedForConfig(c));
+            const blockedIds = blockedConfigs.map((c: any) => c.id);
+            const removedConfigs = blockedConfigs.filter((c: any) => selectedIds.includes(c.id));
+            if (removedConfigs.length > 0) {
+                selectedIds = selectedIds.filter(id => !blockedIds.includes(id));
+                const allBerlinMain = removedConfigs.every((c: any) => c.providerType === 'berlin-de-main-calendar');
+                toast.error(allBerlinMain ? m.berlin_de_main_series_sync_not_allowed() : m.sync_target_excludes_series());
             }
         }
         prevIsSeries = isSeries;
@@ -42,7 +56,7 @@
                 const res = await query;
                 if (res?.data) {
                     const defaultIds = res.data
-                        .filter((c: any) => c.enabled && (c.settings?.isDefault === true || c.settings?.isDefault === 'true' || c.settings?.isDefault === 1) && (!isSeries || (c.providerType !== 'berlin-de-mh-calendar' && c.providerType !== 'berlin-de-main-calendar')))
+                        .filter((c: any) => c.enabled && (c.settings?.isDefault === true || c.settings?.isDefault === 'true' || c.settings?.isDefault === 1) && (!isSeries || !isSeriesBlockedForConfig(c)))
                         .map((c: any) => c.id);
                     if (defaultIds.length > 0) {
                         selectedIds = Array.from(new Set([...selectedIds, ...defaultIds]));
@@ -58,12 +72,12 @@
         if (selectedIds.includes(config.id)) {
             selectedIds = selectedIds.filter(x => x !== config.id);
         } else {
-            if (isSeries && (config.providerType === 'berlin-de-mh-calendar' || config.providerType === 'berlin-de-main-calendar')) {
-                if (config.providerType === 'berlin-de-main-calendar') {
-                    toast.error(m.berlin_de_main_series_sync_not_allowed());
-                } else {
-                    toast.error(m.berlin_de_mh_series_sync_not_allowed());
-                }
+            if (isSeries && isSeriesBlockedForConfig(config)) {
+                toast.error(
+                    config.providerType === 'berlin-de-main-calendar'
+                        ? m.berlin_de_main_series_sync_not_allowed()
+                        : m.sync_target_excludes_series()
+                );
                 return;
             }
             selectedIds = [...selectedIds, config.id];
@@ -126,7 +140,7 @@
         <div class="space-y-2 border rounded-md p-4 bg-gray-50 max-h-64 overflow-y-auto">
             {#each configs as config (config.id)}
                 {@const isDefaultTarget = (config.settings as any)?.isDefault === true || (config.settings as any)?.isDefault === 'true' || (config.settings as any)?.isDefault === 1}
-                {@const isBlockedSeries = isSeries && (config.providerType === 'berlin-de-mh-calendar' || config.providerType === 'berlin-de-main-calendar')}
+                {@const isBlockedSeries = isSeries && isSeriesBlockedForConfig(config)}
                 {#if config.enabled}
                     <label class="flex items-center gap-3 py-2 px-2 hover:bg-white border border-transparent hover:border-gray-200 rounded transition-colors cursor-pointer {isBlockedSeries ? 'opacity-60' : ''}">
                         <input 

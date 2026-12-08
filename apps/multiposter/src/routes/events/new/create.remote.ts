@@ -115,7 +115,11 @@ export const createEvent = form(createEventSchema, async (data) => {
         // Auto-include default shared sync targets if syncIds was not explicitly provided
         if (data.syncIds === undefined || data.syncIds === null) {
             const defaultConfigs = await db
-                .select({ id: syncConfig.id })
+                .select({
+                    id: syncConfig.id,
+                    providerType: syncConfig.providerType,
+                    settings: syncConfig.settings
+                })
                 .from(syncConfig)
                 .where(
                     and(
@@ -123,33 +127,33 @@ export const createEvent = form(createEventSchema, async (data) => {
                         sql`(${syncConfig.settings}->>'isDefault' = 'true')`
                     )
                 );
-            syncIds = defaultConfigs.map(c => c.id);
+            syncIds = defaultConfigs
+                .filter((c) => {
+                    if (!recurrenceRule) return true;
+                    if (c.providerType === 'berlin-de-main-calendar') return false;
+                    const s = c.settings as Record<string, any> | null;
+                    if (s?.excludeSeries === true || s?.excludeSeries === 'true' || s?.syncSeriesMode === 'exclude') {
+                        return false;
+                    }
+                    return true;
+                })
+                .map(c => c.id);
         }
 
         if (recurrenceRule && syncIds.length > 0) {
-            const berlinConfigs = await db
-                .select({ id: syncConfig.id, providerType: syncConfig.providerType })
+            const berlinMainConfigs = await db
+                .select({ id: syncConfig.id })
                 .from(syncConfig)
                 .where(
                     and(
                         inArray(syncConfig.id, syncIds),
-                        or(
-                            eq(syncConfig.providerType, 'berlin-de-mh-calendar'),
-                            eq(syncConfig.providerType, 'berlin-de-main-calendar')
-                        )
+                        eq(syncConfig.providerType, 'berlin-de-main-calendar')
                     )
                 );
-            if (berlinConfigs.length > 0) {
-                const hasMain = berlinConfigs.some(c => c.providerType === 'berlin-de-main-calendar');
-                const hasMh = berlinConfigs.some(c => c.providerType === 'berlin-de-mh-calendar');
-                const errorMsg = (hasMain && hasMh)
-                    ? m.berlin_de_series_sync_not_allowed()
-                    : hasMain
-                        ? m.berlin_de_main_series_sync_not_allowed()
-                        : m.berlin_de_mh_series_sync_not_allowed();
+            if (berlinMainConfigs.length > 0) {
                 return {
                     success: false,
-                    error: errorMsg
+                    error: m.berlin_de_main_series_sync_not_allowed()
                 };
             }
         }

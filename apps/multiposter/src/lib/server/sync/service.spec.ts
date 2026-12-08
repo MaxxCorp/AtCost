@@ -740,39 +740,43 @@ describe('SyncService - Bulk Sync', () => {
 			expect((service as any).providers.get('wp-ac-calendar')).toBe(WpAcCalendarProvider);
 		});
 
-		it('marks BerlinDeMhCalendarProvider as supportsNativeRecurrence = false and rejects series sync', () => {
+		it('marks BerlinDeMhCalendarProvider as supportsNativeRecurrence = true and controls series via config', () => {
 			const mhProvider = new BerlinDeMhCalendarProvider();
-			expect(mhProvider.supportsNativeRecurrence).toBe(false);
+			expect(mhProvider.supportsNativeRecurrence).toBe(true);
 
-			// Series master should NOT be synced to Berlin.de MH
+			// Series master with upcoming occurrences SHOULD be allowed by the provider
 			const seriesMaster = {
 				id: 'series-master-1',
 				recurrence: ['RRULE:FREQ=WEEKLY'],
 				isPublic: true,
 				status: 'confirmed',
-				startDateTime: new Date(Date.now() + 86400000)
+				startDateTime: new Date(Date.now() + 86400000),
+				endDateTime: new Date(Date.now() + 86400000 + 3600000)
 			};
-			expect(mhProvider.shouldSyncEvent(seriesMaster)).toBe(false);
+			expect(mhProvider.shouldSyncEvent(seriesMaster)).toBe(true);
 
-			// Virtual occurrence should NOT be synced to Berlin.de MH
-			const virtualInst = {
-				id: 'series-master-1_inst_2026-09-01T10:00:00.000Z',
+			// Past-started ongoing series master SHOULD also be allowed by the provider
+			const pastStartedMaster = {
+				id: 'series-master-past',
+				recurrence: ['RRULE:FREQ=WEEKLY'],
 				isPublic: true,
 				status: 'confirmed',
-				startDateTime: new Date(Date.now() + 86400000)
+				startDateTime: new Date(Date.now() - 14 * 86400000),
+				endDateTime: new Date(Date.now() - 14 * 86400000 + 3600000)
 			};
-			expect(mhProvider.shouldSyncEvent(virtualInst)).toBe(false);
+			expect(mhProvider.shouldSyncEvent(pastStartedMaster)).toBe(true);
 
-			// Materialized exception should NOT be synced to Berlin.de MH
+			// Materialized exception within window SHOULD be allowed by the provider
 			const exceptionItem = {
 				id: 'exc-1',
 				recurringEventId: 'series-master-1',
 				isException: true,
 				isPublic: true,
 				status: 'confirmed',
-				startDateTime: new Date(Date.now() + 86400000)
+				startDateTime: new Date(Date.now() + 86400000),
+				endDateTime: new Date(Date.now() + 86400000 + 3600000)
 			};
-			expect(mhProvider.shouldSyncEvent(exceptionItem)).toBe(false);
+			expect(mhProvider.shouldSyncEvent(exceptionItem)).toBe(true);
 
 			// Regular single event SHOULD be synced
 			const standaloneEvent = {
@@ -782,6 +786,42 @@ describe('SyncService - Bulk Sync', () => {
 				startDateTime: new Date(Date.now() + 86400000)
 			};
 			expect(mhProvider.shouldSyncEvent(standaloneEvent)).toBe(true);
+
+			// Config settings control whether series are synced to Berlin.de MH
+			const baseMhConfig: SyncConfig = {
+				id: 'cfg-mh',
+				userId: 'user-1',
+				providerId: 'berlin-de-mh-calendar',
+				providerType: 'berlin-de-mh-calendar',
+				direction: 'push',
+				enabled: true,
+				settings: {},
+				createdAt: new Date(),
+				updatedAt: new Date()
+			};
+			expect(service.shouldSyncEventForConfig(seriesMaster, baseMhConfig, mhProvider)).toBe(true);
+			expect(service.shouldSyncEventForConfig(exceptionItem, baseMhConfig, mhProvider)).toBe(true);
+			expect(
+				service.shouldSyncEventForConfig(
+					seriesMaster,
+					{ ...baseMhConfig, settings: { excludeSeries: true } },
+					mhProvider
+				)
+			).toBe(false);
+			expect(
+				service.shouldSyncEventForConfig(
+					exceptionItem,
+					{ ...baseMhConfig, settings: { syncSeriesMode: 'master_only' } },
+					mhProvider
+				)
+			).toBe(false);
+			expect(
+				service.shouldSyncEventForConfig(
+					seriesMaster,
+					{ ...baseMhConfig, settings: { syncSeriesMode: 'master_only' } },
+					mhProvider
+				)
+			).toBe(true);
 		});
 
 		it('marks BerlinDeMainCalendarProvider as supportsNativeRecurrence = false and rejects series sync', () => {
@@ -1145,6 +1185,35 @@ describe('SyncService - Bulk Sync', () => {
 			expect(service.shouldSyncEventForConfig(standaloneEvent, rollingConfig, mockProvider)).toBe(true);
 			expect(service.shouldSyncEventForConfig(pastEvent, rollingConfig, mockProvider)).toBe(false);
 			expect(service.shouldSyncEventForConfig(futureFarEvent, rollingConfig, mockProvider)).toBe(false);
+		});
+
+		it('allows past-started ongoing series masters when excludePastEvents or rolling window is active', () => {
+			const pastStartedOngoingSeries = {
+				...seriesMasterEvent,
+				startDateTime: new Date(Date.now() - 21 * 86400000),
+				endDateTime: new Date(Date.now() - 21 * 86400000 + 3600000),
+				recurrence: ['RRULE:FREQ=WEEKLY']
+			};
+			const endedPastSeries = {
+				...seriesMasterEvent,
+				startDateTime: new Date(Date.now() - 35 * 86400000),
+				endDateTime: new Date(Date.now() - 35 * 86400000 + 3600000),
+				recurrence: ['RRULE:FREQ=WEEKLY;COUNT=2']
+			};
+
+			const excludePastConfig = {
+				...baseConfig,
+				settings: { excludePastEvents: true }
+			};
+			expect(service.shouldSyncEventForConfig(pastStartedOngoingSeries, excludePastConfig, mockProvider)).toBe(true);
+			expect(service.shouldSyncEventForConfig(endedPastSeries, excludePastConfig, mockProvider)).toBe(false);
+
+			const rollingConfig = {
+				...baseConfig,
+				settings: { rangeMode: 'rolling', lookAheadDays: 14, lookPastDays: 0 }
+			};
+			expect(service.shouldSyncEventForConfig(pastStartedOngoingSeries, rollingConfig, mockProvider)).toBe(true);
+			expect(service.shouldSyncEventForConfig(endedPastSeries, rollingConfig, mockProvider)).toBe(false);
 		});
 
 		it('filters by tag inclusion and exclusion', () => {

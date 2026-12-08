@@ -472,29 +472,19 @@ export const updateEvent = form(updateEventSchema, async (data) => {
 					targetRecord.recurringEventId
 				);
 				if (isSeries && syncIds.length > 0) {
-					const berlinConfigs = await tx
-						.select({ id: syncConfig.id, providerType: syncConfig.providerType })
+					const berlinMainConfigs = await tx
+						.select({ id: syncConfig.id })
 						.from(syncConfig)
 						.where(
 							and(
 								inArray(syncConfig.id, syncIds),
-								or(
-									eq(syncConfig.providerType, 'berlin-de-mh-calendar'),
-									eq(syncConfig.providerType, 'berlin-de-main-calendar')
-								)
+								eq(syncConfig.providerType, 'berlin-de-main-calendar')
 							)
 						);
-					if (berlinConfigs.length > 0) {
-						const hasMain = berlinConfigs.some(c => c.providerType === 'berlin-de-main-calendar');
-						const hasMh = berlinConfigs.some(c => c.providerType === 'berlin-de-mh-calendar');
-						const errorMsg = (hasMain && hasMh)
-							? m.berlin_de_series_sync_not_allowed()
-							: hasMain
-								? m.berlin_de_main_series_sync_not_allowed()
-								: m.berlin_de_mh_series_sync_not_allowed();
+					if (berlinMainConfigs.length > 0) {
 						return {
 							success: false,
-							error: errorMsg
+							error: m.berlin_de_main_series_sync_not_allowed()
 						};
 					}
 				}
