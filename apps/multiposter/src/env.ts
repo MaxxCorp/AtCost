@@ -1,7 +1,10 @@
 import { defineEnvVars } from '@sveltejs/kit/env';
 
+const optionalEnv = (input: string | undefined) =>
+	input?.trim().replace(/^["']|["']$/g, '').trim() ?? '';
+
 export const variables = defineEnvVars({
-	DATABASE_URL: { schema: (input) => input ?? '' },
+	DATABASE_URL: { schema: optionalEnv },
 	PLAYWRIGHT_TEST: { schema: (input) => input ?? '' },
 	MICROSOFT_TENANT_ID: { schema: (input) => input ?? '' },
 	MICROSOFT_CLIENT_ID: { schema: (input) => input ?? '' },
@@ -9,7 +12,8 @@ export const variables = defineEnvVars({
 	GEMINI_API_KEY: { schema: (input) => input ?? '' },
 	CRON_SECRET: { schema: (input) => input ?? '' },
 	BETTER_AUTH_URL: { schema: (input) => input ?? '' },
-	BETTER_AUTH_SECRET: { schema: (input) => input ?? '' },
+	BETTER_AUTH_SECRET: { schema: optionalEnv },
+	PKI_MASTER_KEY_SECRET: { schema: optionalEnv },
 	GOOGLE_CLIENT_ID: { schema: (input) => input ?? '' },
 	GOOGLE_CLIENT_SECRET: { schema: (input) => input ?? '' },
 	PUBLIC_BASE_URL: { schema: (input) => input ?? '' },

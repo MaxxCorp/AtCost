@@ -1,9 +1,13 @@
 import { defineEnvVars } from '@sveltejs/kit/env';
 
+const optionalEnv = (input: string | undefined) =>
+	input?.trim().replace(/^["']|["']$/g, '').trim() ?? '';
+
 export const variables = defineEnvVars({
-	DATABASE_URL: { schema: (input) => input ?? '' },
+	DATABASE_URL: { schema: optionalEnv },
 	PUBLIC_BASE_URL: { public: true, static: true },
-	BETTER_AUTH_SECRET: { schema: (input) => input ?? '' },
+	BETTER_AUTH_SECRET: { schema: optionalEnv },
+	PKI_MASTER_KEY_SECRET: { schema: optionalEnv },
 	BETTER_AUTH_URL: { schema: (input) => input ?? '' },
 	GOOGLE_CLIENT_ID: { schema: (input) => input ?? '' },
 	GOOGLE_CLIENT_SECRET: { schema: (input) => input ?? '' },

@@ -10,6 +10,7 @@ const {
 	mockComputeContactBlindIndexes,
 	mockRecordPersonnelMutation,
 	mockEnsureRecruitmentSchema,
+	mockDecryptPersonnelPayload,
 } = vi.hoisted(() => ({
 	mockUpdateSet: vi.fn(),
 	mockUpdateWhere: vi.fn(),
@@ -20,6 +21,7 @@ const {
 	mockComputeContactBlindIndexes: vi.fn(),
 	mockRecordPersonnelMutation: vi.fn(),
 	mockEnsureRecruitmentSchema: vi.fn(),
+	mockDecryptPersonnelPayload: vi.fn(),
 }));
 
 vi.mock('../../../../../packages/db/src/db.js', () => ({
@@ -37,13 +39,14 @@ vi.mock('../../../../../packages/db/src/db.js', () => ({
 vi.mock('../../../../../packages/db/src/crypto-ledger.js', () => ({
 	ensureRecruitmentSchema: mockEnsureRecruitmentSchema,
 	encryptPersonnelPayload: mockEncryptPersonnelPayload,
-	decryptPersonnelPayload: vi.fn(),
+	decryptPersonnelPayload: mockDecryptPersonnelPayload,
 	computeContactBlindIndexes: mockComputeContactBlindIndexes,
 	recordPersonnelMutation: mockRecordPersonnelMutation,
 }));
 
 import {
 	checkContactEncryptionStatus,
+	decryptContactRecord,
 	encryptSingleContact,
 	syncContactEncryption,
 } from '../../../../../packages/db/src/contact-encryption.js';
@@ -165,5 +168,57 @@ describe('contact-encryption', () => {
 		expect(tokens).toContain(' <> ');
 		expect(tokens).toContain('shredded');
 		expect(tokens).toContain('plaintext');
+	});
+
+	it('decryptContactRecord overlays decrypted payload and falls back safely on auth failure', async () => {
+		const plainRecord = { id: 'c-1', displayName: 'Plain Name', encryptedEnvelope: null };
+		expect(await decryptContactRecord(plainRecord)).toBe(plainRecord);
+		expect(mockDecryptPersonnelPayload).not.toHaveBeenCalled();
+
+		const envelope = {
+			envelopeVersion: 1 as const,
+			algorithm: 'AES-256-GCM' as const,
+			dataKeyId: 'dek-1',
+			keyVersion: 1,
+			ivBase64: 'iv',
+			authTagBase64: 'tag',
+			aadText: 'contact:c-2:v1',
+			ciphertextBase64: 'cipher',
+			encryptedAt: '2026-12-10T00:00:00.000Z',
+		};
+		const migratedRecord = {
+			id: 'c-2',
+			displayName: 'Stored Fallback',
+			emails: [{ value: 'stored@example.com', type: 'work', primary: true }],
+			phones: [],
+			addresses: [],
+			encryptedEnvelope: envelope,
+		};
+
+		mockDecryptPersonnelPayload.mockResolvedValueOnce({
+			shredded: false,
+			data: {
+				displayName: 'Decrypted Name',
+				emails: [{ value: 'decrypted@example.com', type: 'work', primary: true }],
+			},
+		});
+		const decrypted = await decryptContactRecord(migratedRecord);
+		expect(decrypted.displayName).toBe('Decrypted Name');
+		expect(decrypted.emails).toEqual([{ value: 'decrypted@example.com', type: 'work', primary: true }]);
+
+		mockDecryptPersonnelPayload.mockResolvedValueOnce({ shredded: true, data: null });
+		expect(await decryptContactRecord(migratedRecord)).toBe(migratedRecord);
+
+		const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		mockDecryptPersonnelPayload.mockRejectedValueOnce(
+			new Error('Unsupported state or unable to authenticate data')
+		);
+		const fallback = await decryptContactRecord(migratedRecord);
+		expect(fallback).toBe(migratedRecord);
+		expect(warnSpy).toHaveBeenCalledWith(
+			'[ContactEncryption] Notice: Decryption fallback to stored values:',
+			expect.any(Error),
+		);
+		warnSpy.mockRestore();
 	});
 });

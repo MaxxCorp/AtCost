@@ -1,14 +1,17 @@
 import { redirect } from '@sveltejs/kit';
-import { sequence, type Handle } from '@sveltejs/kit/hooks';
+import { sequence, type Handle, type ServerInit } from '@sveltejs/kit/hooks';
 import { auth } from "#lib/server/auth.js";
 import { svelteKitHandler } from "better-auth/svelte-kit";
 import { building, dev } from '$app/env';
-import { DATABASE_URL, PLAYWRIGHT_TEST } from '$app/env/private';
-import { db, user, eq, setConnectionString } from '@ac/db';
+import { DATABASE_URL, BETTER_AUTH_SECRET, PKI_MASTER_KEY_SECRET, PLAYWRIGHT_TEST } from '$app/env/private';
+import { configureDb, db, user, eq } from '@ac/db';
 
-if (DATABASE_URL) {
-	setConnectionString(DATABASE_URL);
-}
+export const init: ServerInit = () => {
+	configureDb({
+		connectionString: DATABASE_URL || undefined,
+		tenantMasterSecret: PKI_MASTER_KEY_SECRET || BETTER_AUTH_SECRET || undefined
+	});
+};
 
 const handleWebhook: Handle = async ({ event, resolve }) => {
 	// Microsoft Graph webhooks send POST requests with Content-Type: text/plain during validation challenge.

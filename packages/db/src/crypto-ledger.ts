@@ -367,11 +367,23 @@ export function sha256Hex(input: string | Buffer): string {
     return createHash("sha256").update(input).digest("hex");
 }
 
-function getTenantMasterSecret(): string {
+let _tenantMasterSecret: string | null = null;
+
+/**
+ * Explicitly configures the tenant master secret for PKI key wrapping/unwrapping.
+ * Prefer `configureDb(...)` from app startup hooks (`ServerInit`).
+ */
+export function setTenantMasterSecret(secret: string | undefined | null): void {
+    const clean = secret ? secret.trim().replace(/^["']|["']$/g, "").trim() : "";
+    _tenantMasterSecret = clean || null;
+}
+
+export function getTenantMasterSecret(): string {
     return (
-        process.env.PKI_MASTER_KEY_SECRET ||
-        process.env.BETTER_AUTH_SECRET ||
-        process.env.AUTH_SECRET ||
+        _tenantMasterSecret ||
+        process.env.PKI_MASTER_KEY_SECRET?.trim().replace(/^["']|["']$/g, "").trim() ||
+        process.env.BETTER_AUTH_SECRET?.trim().replace(/^["']|["']$/g, "").trim() ||
+        process.env.AUTH_SECRET?.trim().replace(/^["']|["']$/g, "").trim() ||
         "ac-talents-ngo-m365-default-pki-kek-seed-2026"
     );
 }
@@ -494,7 +506,7 @@ export function generateMerkleInclusionProof(leafHashesHex: string[], m: number)
 // 3. PKI KEY MANAGEMENT & HYBRID ENVELOPE ENCRYPTION (M365 NGO + MULTI-PROVIDER)
 // ============================================================================
 
-function wrapPrivateKeyPem(
+export function wrapPrivateKeyPem(
     privateKeyPem: string,
     ownerContext: string,
     providerType: "m365-entra-oidc" | "local-pki-ca" | "webcrypto-passkey" | "external-kms",
@@ -528,7 +540,7 @@ function wrapPrivateKeyPem(
     };
 }
 
-function unwrapPrivateKeyPem(wrapped: WrappedKeyMaterial, ownerContext: string): string {
+export function unwrapPrivateKeyPem(wrapped: WrappedKeyMaterial, ownerContext: string): string {
     const kdfSalt = Buffer.from(wrapped.kdfSaltBase64, "base64");
     const derivedKek = Buffer.from(
         hkdfSync(

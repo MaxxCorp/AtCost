@@ -1,16 +1,19 @@
 import { redirect } from '@sveltejs/kit';
-import { sequence, type Handle } from '@sveltejs/kit/hooks';
-import { DATABASE_URL } from '$app/env/private';
-
-if (DATABASE_URL) {
-    process.env.DATABASE_URL = DATABASE_URL.replace(/^"|"$/g, '');
-}
-
+import { sequence, type Handle, type ServerInit } from '@sveltejs/kit/hooks';
+import { DATABASE_URL, BETTER_AUTH_SECRET, PKI_MASTER_KEY_SECRET } from '$app/env/private';
+import { configureDb } from '@ac/db';
 import { auth } from "#lib/server/auth.js";
 import { isOperator } from "#lib/authorization.js";
 import { svelteKitHandler } from "better-auth/svelte-kit";
 import { building, dev } from '$app/env';
 import { paraglideMiddleware } from '#lib/paraglide/server.js';
+
+export const init: ServerInit = () => {
+    configureDb({
+        connectionString: DATABASE_URL || undefined,
+        tenantMasterSecret: PKI_MASTER_KEY_SECRET || BETTER_AUTH_SECRET || undefined,
+    });
+};
 
 const handleBetterAuth: Handle = async ({ event, resolve }) => {
     try {

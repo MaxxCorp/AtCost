@@ -12,25 +12,27 @@ let _connectionString: string | null = null;
 
 /**
  * Sets the database connection string explicitly.
- * Should be called during application initialization (e.g. in hooks or auth).
+ * Prefer `configureDb(...)` from app startup hooks (`ServerInit`).
  */
-export function setConnectionString(url: string) {
-    const cleanUrl = url ? url.replace(/^"|"$/g, '') : url;
-    if (_connectionString !== cleanUrl) {
-        _connectionString = cleanUrl;
-        process.env.DATABASE_URL = cleanUrl;
+export function setConnectionString(url: string | null | undefined) {
+    const cleanUrl = url ? url.trim().replace(/^["']|["']$/g, '').trim() : '';
+    const nextUrl = cleanUrl || null;
+    if (_connectionString !== nextUrl) {
+        _connectionString = nextUrl;
         _db = null;
     }
 }
 
+export function getConfiguredConnectionString(): string {
+    const raw = _connectionString || process.env.DATABASE_URL || 'postgres://localhost:5432/atcost';
+    return raw.trim().replace(/^["']|["']$/g, '').trim();
+}
+
 function getDb() {
     if (!_db) {
-        // We use process.env here because this is a shared package
+        // We use process.env as a fallback here because this is a shared package
         // that might be used outside of SvelteKit (e.g. in scripts).
-        let connectionString = _connectionString || process.env.DATABASE_URL || 'postgres://localhost:5432/atcost';
-        
-        // Clean up surrounding quotes from process.env if they exist
-        connectionString = connectionString.replace(/^"|"$/g, '');
+        const connectionString = getConfiguredConnectionString();
         
         const client = postgres(connectionString, { prepare: false });
         _db = drizzle(client, { schema });

@@ -685,20 +685,30 @@
         await Promise.all([refreshAssociations(), refreshSelector()]);
     }
 
-    function withRelatedUpdates<R>(commandPromise: Promise<R> & { updates?: (...u: any[]) => Promise<R> }): Promise<R> {
+    function withRelatedUpdates<R>(
+        commandPromise: Promise<R> & { updates?: (...u: any[]) => Promise<R> },
+        options: { includeAssociations?: boolean; includeSelector?: boolean; includeRelated?: boolean } = {}
+    ): Promise<R> {
         if (!commandPromise || typeof commandPromise.updates !== 'function') {
             return commandPromise;
         }
+        const {
+            includeAssociations = true,
+            includeSelector = false,
+            includeRelated = true,
+        } = options;
         const updates: any[] = [];
-        if (isRefreshableQuery(associationsQuery)) {
+        if (includeAssociations && isRefreshableQuery(associationsQuery)) {
             updates.push(associationsQuery);
         }
-        if (isRefreshableQuery(selectorListQuery)) {
+        if (includeSelector && isRefreshableQuery(selectorListQuery)) {
             updates.push(selectorListQuery);
         }
-        for (const q of relatedQueries) {
-            if (q && !updates.includes(q)) {
-                updates.push(q);
+        if (includeRelated) {
+            for (const q of relatedQueries) {
+                if (q && !updates.includes(q)) {
+                    updates.push(q);
+                }
             }
         }
         return updates.length > 0 ? commandPromise.updates(...updates) : commandPromise;
@@ -820,7 +830,10 @@
         if (!item.id || !canDelete || !deleteItemRemote) return;
         deletingItemId = item.id;
         try {
-            const result = await withRelatedUpdates(invokeRemote(deleteItemRemote, [item.id]));
+            const result = await withRelatedUpdates(
+                invokeRemote(deleteItemRemote, [item.id]),
+                { includeAssociations: false, includeSelector: true, includeRelated: false }
+            );
             const success =
                 result === true || (result && result.success !== false);
             if (!success) return;
@@ -849,7 +862,10 @@
         if (!confirmed) return false;
         deletingItemId = item.id;
         try {
-            const result = await withRelatedUpdates(invokeRemote(deleteItemRemote, [item.id]));
+            const result = await withRelatedUpdates(
+                invokeRemote(deleteItemRemote, [item.id]),
+                { includeAssociations: false, includeSelector: true, includeRelated: false }
+            );
             const success = result !== false && (!result || typeof result !== "object" || result.success !== false);
             if (!success) {
                 if (mounted) toast.error((result as any)?.error || i18n.deleteFailedLabel);
@@ -892,7 +908,10 @@
         const confirmMsg = `${i18n.deleteConfirmLabel || "Delete selected items?"} (${selectedIds.length})`;
         if (!window.confirm(confirmMsg)) return;
         try {
-            await withRelatedUpdates(invokeRemote(deleteItemRemote, selectedIds));
+            await withRelatedUpdates(
+                invokeRemote(deleteItemRemote, selectedIds),
+                { includeAssociations: false, includeSelector: true, includeRelated: false }
+            );
             toast.success(i18n.deleteSuccessLabel || "Deleted successfully");
             const idsToDelete = new Set(selectedIds);
             const remaining = currentAssociations.filter((i) => !i.id || !idsToDelete.has(i.id));

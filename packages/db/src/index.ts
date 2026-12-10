@@ -1,5 +1,6 @@
 export * from "./schema/index.js";
 export * from "./db.js";
+export * from "./config.js";
 export * from "./reporting-line.js";
 export * from "./locations.js";
 export * from "./contacts.js";

@@ -2,10 +2,9 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { sveltekitCookies } from "better-auth/svelte-kit";
 import { getRequestEvent } from "$app/server";
-import { db, setConnectionString } from "@ac/db";
+import { db } from "@ac/db";
 
 import {
-    DATABASE_URL,
     BETTER_AUTH_SECRET,
     BETTER_AUTH_URL,
     GOOGLE_CLIENT_ID,
@@ -16,11 +15,6 @@ import {
 } from "$app/env/private";
 
 import { getBetterAuthSecondaryStorage } from "#lib/server/cache/index.js";
-
-// Initialize DB connection string from SvelteKit environment
-if (DATABASE_URL) {
-    setConnectionString(DATABASE_URL);
-}
 
 const secondaryStorage = getBetterAuthSecondaryStorage();
 
