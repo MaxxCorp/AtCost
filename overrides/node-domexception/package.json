@@ -1,0 +1,16 @@
+{
+  "name": "@ac/node-domexception-shim",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local shim exporting native globalThis.DOMException (Node >=17)",
+  "main": "./index.cjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs",
+      "require": "./index.cjs",
+      "default": "./index.cjs"
+    }
+  }
+}
