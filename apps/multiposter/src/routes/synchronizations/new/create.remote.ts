@@ -5,9 +5,11 @@ import { db } from '@ac/db';
 import { syncConfig, account, encryptSyncCredentials } from '@ac/db'; // Updated syncConfig import path
 import { eq, and } from '@ac/db';
 import { syncService } from '#lib/server/sync/service.js';
+import { resolveAndEnsureSyncTagFilters } from '#lib/server/sync/tag-resolution.js';
 import { MicrosoftGraphClient } from '#lib/server/sync/providers/microsoft/index.js';
 import { createSynchronizationSchema, normalizeSyncSettings } from '#lib/validations/synchronizations.js';
 import { list as listSynchronizations } from '../list.remote'; // New import
+import { listTags } from '../../tags/list.remote';
 
 
 
@@ -32,6 +34,7 @@ export const create = form(createSynchronizationSchema, async (input) => {
 
 		const settings = typeof input.settings === 'string' ? JSON.parse(input.settings) : (input.settings || {});
 		normalizeSyncSettings(settings);
+		const { createdNewTag } = await resolveAndEnsureSyncTagFilters(settings, user.id);
 
 		const isMicrosoftAppOnly =
 			input.providerType === 'microsoft-calendar' &&
@@ -138,6 +141,10 @@ export const create = form(createSynchronizationSchema, async (input) => {
 		try { await requested(listSynchronizations, 20).refreshAll(); } catch { /* ignore */ }
 		void listSynchronizations().refresh();
 		void listSynchronizations({}).refresh();
+		if (createdNewTag) {
+			try { await requested(listTags, 50).refreshAll(); } catch { /* ignore */ }
+			void listTags({ limit: 1000 }).refresh();
+		}
 
 		console.log('--- createSynchronization SUCCESS ---');
 		return { success: true, synchronization: config };

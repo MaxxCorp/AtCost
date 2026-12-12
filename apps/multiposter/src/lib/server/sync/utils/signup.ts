@@ -44,6 +44,7 @@ export const SYNC_PROVIDER_CAPABILITIES: Record<ProviderType, SyncProviderCapabi
 	'seniorennetz-berlin': { supportsHtmlDescription: false },
 	'nebenan-de': { supportsHtmlDescription: false },
 	'kultur-ring': { supportsHtmlDescription: false },
+	'hilfsangebote-de': { supportsHtmlDescription: false },
 	instagram: { supportsHtmlDescription: false },
 	'microsoft-contacts': { supportsHtmlDescription: false },
 	'microsoft-resources': { supportsHtmlDescription: false }

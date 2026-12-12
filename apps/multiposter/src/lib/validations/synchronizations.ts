@@ -52,11 +52,26 @@ export const synchronizationBaseSchema = v.object({
 
         // Event Selection & Filtering Settings
         excludeSeries: v.optional(v.union([v.boolean(), v.string()])),
-        syncSeriesMode: v.optional(v.union([v.literal('all'), v.literal('exclude'), v.literal('master_only'), v.string()])),
+        syncSeriesMode: v.optional(v.union([v.literal('all'), v.literal('exclude'), v.literal('master_only'), v.literal('series_only'), v.string()])),
+        includeSingleEvents: v.optional(v.union([v.boolean(), v.string()])),
+        includeSeriesEvents: v.optional(v.union([v.boolean(), v.string()])),
+        includeAnnouncements: v.optional(v.union([v.boolean(), v.string()])),
         excludeNonPublic: v.optional(v.union([v.boolean(), v.string()])),
         excludeTentative: v.optional(v.union([v.boolean(), v.string()])),
         excludeCancelled: v.optional(v.union([v.boolean(), v.string()])),
         excludePastEvents: v.optional(v.union([v.boolean(), v.string()])),
+
+        // Hilfsangebote.de Provider Settings
+        anbieterId: v.optional(v.string()),
+        anbieterName: v.optional(v.string()),
+        offerValidityMonths: v.optional(v.union([v.number(), v.string()])),
+        defaultRemark: v.optional(v.string()),
+        defaultContactName: v.optional(v.string()),
+        defaultContactPhone: v.optional(v.string()),
+        defaultContactEmail: v.optional(v.string()),
+        hilfsangeboteCategories: v.optional(v.union([v.array(v.string()), v.string()])),
+        hilfsangeboteLanguages: v.optional(v.union([v.array(v.string()), v.string()])),
+        hilfsangeboteAccessibility: v.optional(v.union([v.array(v.string()), v.string()])),
 
         rangeMode: v.optional(v.union([
             v.literal('all'),
@@ -113,6 +128,9 @@ export function normalizeSyncSettings(settings: Record<string, any>): Record<str
         'includeContacts',
         'autoBookOnCalendar',
         'excludeSeries',
+        'includeSingleEvents',
+        'includeSeriesEvents',
+        'includeAnnouncements',
         'excludeNonPublic',
         'excludeTentative',
         'excludeCancelled',
@@ -173,7 +191,7 @@ export function normalizeSyncSettings(settings: Record<string, any>): Record<str
         !settings.includeNonPublicContacts;
 
     // Normalize numbers
-    const numFields = ['syncIntervalMinutes', 'lookAheadDays', 'lookPastDays'];
+    const numFields = ['syncIntervalMinutes', 'lookAheadDays', 'lookPastDays', 'offerValidityMonths'];
     for (const nf of numFields) {
         if (settings[nf] !== undefined && settings[nf] !== '') {
             const num = Number(settings[nf]);
@@ -195,7 +213,10 @@ export function normalizeSyncSettings(settings: Record<string, any>): Record<str
         'excludedContactRoles',
         'includedContactTags',
         'excludedContactTags',
-        'excludedContactIds'
+        'excludedContactIds',
+        'hilfsangeboteCategories',
+        'hilfsangeboteLanguages',
+        'hilfsangeboteAccessibility'
     ];
     for (const af of arrayFields) {
         if (typeof settings[af] === 'string') {
@@ -208,10 +229,23 @@ export function normalizeSyncSettings(settings: Record<string, any>): Record<str
         }
     }
 
-    if (settings.syncSeriesMode === 'exclude') {
+    if (settings.includeSeriesEvents === false) {
         settings.excludeSeries = true;
-    } else if (settings.excludeSeries === true) {
         settings.syncSeriesMode = 'exclude';
+    } else if (settings.includeSingleEvents === false && settings.syncSeriesMode !== 'master_only') {
+        settings.excludeSeries = false;
+        settings.syncSeriesMode = 'series_only';
+    } else if (settings.syncSeriesMode === 'series_only') {
+        settings.includeSingleEvents = false;
+        settings.includeSeriesEvents = true;
+        settings.excludeSeries = false;
+    } else if (settings.syncSeriesMode === 'exclude' || settings.excludeSeries === true) {
+        settings.excludeSeries = true;
+        settings.syncSeriesMode = 'exclude';
+        settings.includeSeriesEvents = false;
+    } else {
+        if (settings.includeSingleEvents === undefined) settings.includeSingleEvents = true;
+        if (settings.includeSeriesEvents === undefined) settings.includeSeriesEvents = true;
     }
 
     // Normalize participant logic operators
@@ -322,6 +356,13 @@ export const testWpAcCalendarTargetSchema = v.object({
     direction: v.optional(v.picklist(['pull', 'push', 'bidirectional'])),
 });
 export type TestWpAcCalendarTargetInput = v.InferOutput<typeof testWpAcCalendarTargetSchema>;
+
+export const testHilfsangeboteTargetSchema = v.object({
+    baseUrl: v.optional(v.string()),
+    username: v.pipe(v.string(), v.minLength(1, 'Username is required')),
+    password: v.pipe(v.string(), v.minLength(1, 'Password is required')),
+});
+export type TestHilfsangeboteTargetInput = v.InferOutput<typeof testHilfsangeboteTargetSchema>;
 
 
 

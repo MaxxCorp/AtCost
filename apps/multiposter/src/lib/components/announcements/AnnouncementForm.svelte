@@ -136,14 +136,13 @@
 
 
     // Derived JSON for submission
-    let tagNamesJson = $derived(
-        JSON.stringify(
-            tagsString
-                .split(",")
-                .map((t: string) => t.trim())
-                .filter(Boolean),
-        ),
+    let activeTagNames = $derived(
+        tagsString
+            .split(",")
+            .map((t: string) => t.trim())
+            .filter(Boolean),
     );
+    let tagNamesJson = $derived(JSON.stringify(activeTagNames));
 
 
 
@@ -635,6 +634,8 @@
         <SyncCheckboxBlock
             syncFieldConfig={rf.fields.syncIds}
             initialSelectedIds={initialData?.syncIds || []}
+            entityType="announcement"
+            activeTags={activeTagNames}
         />
 
         <div class="flex justify-end pt-4">

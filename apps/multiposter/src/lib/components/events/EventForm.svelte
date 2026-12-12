@@ -324,6 +324,10 @@
         message: () => m.please_fix_validation(),
     });
 
+    let currentTagNames = $state<string[]>(
+        untrack(() => (initialData?.tags || []).map((t: any) => t.name).filter(Boolean)),
+    );
+
     let showRecurrenceDialog = $state(false);
 
     const tagCategoriesQuery = $derived(
@@ -2013,9 +2017,9 @@
                 initialItems={initialData?.tags || []}
                 listItemsRemote={listTagsRemote}
                 onchange={(ids: any, items: any[]) => {
-                    rf.fields.tags.set(
-                        items.map((i: any) => i.name).join(", "),
-                    );
+                    const names = items.map((i: any) => i.name).filter(Boolean);
+                    currentTagNames = names;
+                    rf.fields.tags.set(names.join(", "));
                 }}
                 createRemote={createTagRemote}
                 createSchema={createTagSchema}
@@ -3910,5 +3914,7 @@
         syncFieldConfig={rf.fields.syncIds}
         initialSelectedIds={initialData?.syncIds || []}
         {isSeries}
+        entityType="event"
+        activeTags={currentTagNames}
     />
 </div>

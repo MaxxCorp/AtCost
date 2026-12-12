@@ -4,8 +4,10 @@ import { db } from '@ac/db';
 import { syncConfig, decryptSyncCredentials, encryptSyncCredentials } from '@ac/db';
 import { eq, and } from '@ac/db';
 import { updateSynchronizationSchema, normalizeSyncSettings } from '#lib/validations/synchronizations.js';
+import { resolveAndEnsureSyncTagFilters } from '#lib/server/sync/tag-resolution.js';
 import { MicrosoftGraphClient } from '#lib/server/sync/providers/microsoft/index.js';
 import { list as listSynchronizations } from '../list.remote';
+import { listTags } from '../../tags/list.remote';
 import { readSynchronization as read } from './read.remote';
 
 /**
@@ -38,8 +40,11 @@ export const updateSynchronization = form(updateSynchronizationSchema, async (da
 			? (typeof input.settings === 'string' ? JSON.parse(input.settings) : { ...(existing.settings as any || {}), ...input.settings })
 			: existing.settings;
 
+		let createdNewTag = false;
 		if (newSettings) {
 			normalizeSyncSettings(newSettings);
+			const res = await resolveAndEnsureSyncTagFilters(newSettings, user.id);
+			createdNewTag = res.createdNewTag;
 		}
 
 		const decryptedExistingCredentials = await decryptSyncCredentials(existing.credentials);
@@ -100,6 +105,10 @@ export const updateSynchronization = form(updateSynchronizationSchema, async (da
 		try { await requested(listSynchronizations, 20).refreshAll(); } catch { /* ignore */ }
 		void listSynchronizations().refresh();
 		void listSynchronizations({}).refresh();
+		if (createdNewTag) {
+			try { await requested(listTags, 50).refreshAll(); } catch { /* ignore */ }
+			void listTags({ limit: 1000 }).refresh();
+		}
 
 		console.log('--- updateSynchronization SUCCESS ---');
 		return { success: true, synchronization: updated };

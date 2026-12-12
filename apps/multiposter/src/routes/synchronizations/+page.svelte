@@ -35,6 +35,7 @@
 		Users,
 		MapPin,
 		Check,
+		Globe,
 	} from "@lucide/svelte";
 	import { BulkActionToolbar } from "@ac/ui";
 	import { checkMigrationStatus } from "./migration.remote";
@@ -89,6 +90,7 @@
 		if (providerType === "microsoft-resources") return MapPin;
 		if (providerType === "email") return Mail;
 		if (providerType === "instagram") return Camera;
+		if (providerType === "hilfsangebote-de") return Globe;
 		return Calendar;
 	}
 
@@ -103,6 +105,8 @@
 			return m.berlin_de_mh_calendar();
 		if (providerType === "kultur-ring")
 			return m.kultur_ring ? m.kultur_ring() : "Kultur Ring";
+		if (providerType === "hilfsangebote-de")
+			return m.hilfsangebote_de ? m.hilfsangebote_de() : "Hilfsangebote.de";
 		if (providerType === "wp-the-events-calendar")
 			return m.wp_the_events_calendar();
 		if (providerType === "wp-ac-calendar")

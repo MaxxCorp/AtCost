@@ -73,6 +73,7 @@ import { BewegungsatlasBerlinProvider } from './providers/bewegungsatlas-berlin'
 import { EmailProvider } from './providers/email';
 import { NebenanDeProvider } from './providers/nebenan-de';
 import { InstagramProvider } from './providers/instagram';
+import { HilfsangeboteDeProvider } from './providers/hilfsangebote-de';
 
 import {
 	SYNC_WEBHOOK_URL,
@@ -98,6 +99,7 @@ export interface SyncBatchContext {
 	eventRecords?: Map<string, typeof eventTable.$inferSelect>;
 	campaigns?: Map<string, typeof campaignTable.$inferSelect>;
 	associations?: Map<string, any>;
+	filterContexts?: Map<string, { locationIds: string[]; tagIds: string[]; tagNames: string[] }>;
 	hasActiveMicrosoftResources?: boolean;
 }
 
@@ -126,6 +128,7 @@ export class SyncService {
 		this.registerProvider('nebenan-de', NebenanDeProvider);
 		this.registerProvider('instagram', InstagramProvider);
 		this.registerProvider('kultur-ring', KulturRingProvider);
+		this.registerProvider('hilfsangebote-de', HilfsangeboteDeProvider);
 	}
 
 	/**
@@ -356,12 +359,23 @@ export class SyncService {
 		const isMaster = this.isSeriesMaster(event);
 		const excludeSeries = settings.excludeSeries === true || settings.excludeSeries === 'true' || settings.syncSeriesMode === 'exclude';
 		const seriesMode = settings.syncSeriesMode || (excludeSeries ? 'exclude' : 'all');
+		const includeSingleEvents =
+			settings.includeSingleEvents !== false &&
+			settings.includeSingleEvents !== 'false' &&
+			seriesMode !== 'series_only';
+		const includeSeriesEvents =
+			settings.includeSeriesEvents !== false &&
+			settings.includeSeriesEvents !== 'false' &&
+			!excludeSeries &&
+			seriesMode !== 'exclude';
 
-		if (excludeSeries || seriesMode === 'exclude') {
-			if (isSeries) {
-				return false;
-			}
-		} else if (seriesMode === 'master_only') {
+		if (!isSeries && !includeSingleEvents) {
+			return false;
+		}
+		if (isSeries && !includeSeriesEvents) {
+			return false;
+		}
+		if (seriesMode === 'master_only') {
 			// Only allow master event, exclude virtual occurrences and materialized exceptions
 			if (isSeries && !isMaster) {
 				return false;
@@ -502,7 +516,7 @@ export class SyncService {
 			return false;
 		}
 
-		// 6. Tag filtering
+		// 6. Tag filtering (case-insensitive match against tag IDs and tag names)
 		const includedTags = Array.isArray(settings.includedTags)
 			? settings.includedTags
 			: (typeof settings.includedTags === 'string' && settings.includedTags ? JSON.parse(settings.includedTags) : []);
@@ -522,10 +536,16 @@ export class SyncService {
 		}
 		if (Array.isArray(event.tagIds)) eventTagIdsOrNames.push(...event.tagIds);
 
-		if (excludedTags.length > 0 && eventTagIdsOrNames.some(t => excludedTags.includes(t))) {
+		const eventTagLower = new Set(
+			eventTagIdsOrNames.map((t) => String(t).trim().toLowerCase()).filter(Boolean)
+		);
+		const excludedTagsLower = excludedTags.map((t: any) => String(t).trim().toLowerCase()).filter(Boolean);
+		const includedTagsLower = includedTags.map((t: any) => String(t).trim().toLowerCase()).filter(Boolean);
+
+		if (excludedTagsLower.length > 0 && excludedTagsLower.some((t: string) => eventTagLower.has(t))) {
 			return false;
 		}
-		if (includedTags.length > 0 && !eventTagIdsOrNames.some(t => includedTags.includes(t))) {
+		if (includedTagsLower.length > 0 && !includedTagsLower.some((t: string) => eventTagLower.has(t))) {
 			return false;
 		}
 
@@ -537,6 +557,165 @@ export class SyncService {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Determines whether an announcement should be synchronized to a target configuration
+	 * based on entity-type toggles, status, visibility, location, and tag filters.
+	 */
+	public shouldSyncAnnouncementForConfig(
+		announcement: any,
+		config: SyncConfig,
+		provider: SyncProvider,
+		context?: {
+			locationIds?: string[];
+			tagIds?: string[];
+			tagNames?: string[];
+		}
+	): boolean {
+		if (!announcement || !provider.supportedEntityTypes.includes('announcement')) return false;
+		const settings = (config.settings || {}) as Record<string, any>;
+
+		if (settings.includeAnnouncements === false || settings.includeAnnouncements === 'false') {
+			return false;
+		}
+		if (announcement.status !== 'active') {
+			return false;
+		}
+		const excludeNonPublic = settings.excludeNonPublic !== undefined
+			? (settings.excludeNonPublic === true || settings.excludeNonPublic === 'true')
+			: true;
+		if (excludeNonPublic && !announcement.isPublic) {
+			return false;
+		}
+
+		const includedLocs = this.normalizeFilterList(settings.includedLocationIds);
+		const excludedLocs = this.normalizeFilterList(settings.excludedLocationIds);
+		const annLocIds: string[] = [];
+		if (context?.locationIds) annLocIds.push(...context.locationIds);
+		if (Array.isArray(announcement.locationIds)) annLocIds.push(...announcement.locationIds);
+
+		if (excludedLocs.length > 0 && annLocIds.some((id) => excludedLocs.includes(id))) {
+			return false;
+		}
+		if (includedLocs.length > 0 && !annLocIds.some((id) => includedLocs.includes(id))) {
+			return false;
+		}
+
+		const includedTags = this.normalizeFilterList(settings.includedTags);
+		const excludedTags = this.normalizeFilterList(settings.excludedTags);
+		const annTags: string[] = [];
+		if (context?.tagIds) annTags.push(...context.tagIds);
+		if (context?.tagNames) annTags.push(...context.tagNames);
+		if (Array.isArray(announcement.tags)) {
+			for (const t of announcement.tags) {
+				if (typeof t === 'string') annTags.push(t);
+				else {
+					if (t?.id) annTags.push(t.id);
+					if (t?.name) annTags.push(t.name);
+				}
+			}
+		}
+		if (Array.isArray(announcement.tagIds)) annTags.push(...announcement.tagIds);
+
+		const annTagLower = new Set(annTags.map((t) => String(t).trim().toLowerCase()).filter(Boolean));
+		const excludedTagsLower = excludedTags.map((t) => String(t).trim().toLowerCase()).filter(Boolean);
+		const includedTagsLower = includedTags.map((t) => String(t).trim().toLowerCase()).filter(Boolean);
+
+		if (excludedTagsLower.length > 0 && excludedTagsLower.some((t) => annTagLower.has(t))) {
+			return false;
+		}
+		if (includedTagsLower.length > 0 && !includedTagsLower.some((t) => annTagLower.has(t))) {
+			return false;
+		}
+
+		return true;
+	}
+
+	private hasLocationOrTagFilters(config: SyncConfig): { hasLocationFilters: boolean; hasTagFilters: boolean } {
+		const s = (config.settings || {}) as Record<string, any>;
+		const hasLocationFilters =
+			this.normalizeFilterList(s.includedLocationIds).length > 0 ||
+			this.normalizeFilterList(s.excludedLocationIds).length > 0;
+		const hasTagFilters =
+			this.normalizeFilterList(s.includedTags).length > 0 ||
+			this.normalizeFilterList(s.excludedTags).length > 0;
+		return { hasLocationFilters, hasTagFilters };
+	}
+
+	private async getEntityFilterContext(
+		entityType: 'event' | 'announcement',
+		itemId: string,
+		masterId?: string | null,
+		batchContext?: SyncBatchContext,
+		config?: SyncConfig
+	): Promise<{ locationIds: string[]; tagIds: string[]; tagNames: string[] } | undefined> {
+		if (config) {
+			const { hasLocationFilters, hasTagFilters } = this.hasLocationOrTagFilters(config);
+			if (!hasLocationFilters && !hasTagFilters) return undefined;
+		}
+
+		const directId = itemId.includes('_inst_') ? itemId.split('_inst_')[0] : itemId;
+		const cacheKey = `${entityType}:${directId}:${masterId || ''}`;
+		const cached = batchContext?.filterContexts?.get(cacheKey);
+		if (cached) return cached;
+
+		const locationIds = new Set<string>();
+		const tagIds = new Set<string>();
+		const tagNames = new Set<string>();
+
+		const lookupIds = masterId && masterId !== directId ? [directId, masterId] : [directId];
+
+		try {
+			const locRows = entityType === 'event'
+				? await db
+					.select({ locationId: eventLocationTable.locationId })
+					.from(eventLocationTable)
+					.where(inArray(eventLocationTable.eventId, lookupIds))
+				: await db
+					.select({ locationId: announcementLocation.locationId })
+					.from(announcementLocation)
+					.where(inArray(announcementLocation.announcementId, lookupIds));
+
+			if (Array.isArray(locRows)) {
+				for (const row of locRows) {
+					if (row?.locationId) locationIds.add(row.locationId);
+				}
+			}
+		} catch {
+			// Ignore in partial test mocks
+		}
+
+		try {
+			const tagRows = entityType === 'event'
+				? await db
+					.select({ tagId: eventTag.tagId, tagName: tagTable.name })
+					.from(eventTag)
+					.innerJoin(tagTable, eq(eventTag.tagId, tagTable.id))
+					.where(inArray(eventTag.eventId, lookupIds))
+				: await db
+					.select({ tagId: announcementTag.tagId, tagName: tagTable.name })
+					.from(announcementTag)
+					.innerJoin(tagTable, eq(announcementTag.tagId, tagTable.id))
+					.where(inArray(announcementTag.announcementId, lookupIds));
+
+			if (Array.isArray(tagRows)) {
+				for (const row of tagRows) {
+					if (row?.tagId) tagIds.add(row.tagId);
+					if (row?.tagName) tagNames.add(row.tagName);
+				}
+			}
+		} catch {
+			// Ignore in partial test mocks
+		}
+
+		const result = {
+			locationIds: Array.from(locationIds),
+			tagIds: Array.from(tagIds),
+			tagNames: Array.from(tagNames)
+		};
+		batchContext?.filterContexts?.set(cacheKey, result);
+		return result;
 	}
 
 	/**
@@ -833,16 +1012,24 @@ export class SyncService {
 			}
 
 			const eventTagsMap = new Map<string, string[]>();
+			const eventTagNamesMap = new Map<string, string[]>();
 			if (hasTagFilters) {
 				try {
-					const rows = await db
-						.select({ eventId: eventTag.eventId, tagId: eventTag.tagId })
+					const joinQuery = db
+						.select({ eventId: eventTag.eventId, tagId: eventTag.tagId, tagName: tagTable.name })
 						.from(eventTag);
+					const rows = typeof (joinQuery as any).innerJoin === 'function'
+						? await (joinQuery as any).innerJoin(tagTable, eq(eventTag.tagId, tagTable.id))
+						: await db.select({ eventId: eventTag.eventId, tagId: eventTag.tagId }).from(eventTag);
 					if (Array.isArray(rows)) {
 						for (const row of rows) {
 							if (row && row.eventId) {
 								if (!eventTagsMap.has(row.eventId)) eventTagsMap.set(row.eventId, []);
-								eventTagsMap.get(row.eventId)!.push(row.tagId);
+								if (row.tagId) eventTagsMap.get(row.eventId)!.push(row.tagId);
+								if (row.tagName) {
+									if (!eventTagNamesMap.has(row.eventId)) eventTagNamesMap.set(row.eventId, []);
+									eventTagNamesMap.get(row.eventId)!.push(row.tagName);
+								}
 							}
 						}
 					}
@@ -872,7 +1059,8 @@ export class SyncService {
 				const masterId = r.event.recurringEventId || r.event.id;
 				const filterContext = {
 					locationIds: eventLocationsMap.get(r.event.id) || (masterId ? eventLocationsMap.get(masterId) : []) || [],
-					tagIds: eventTagsMap.get(r.event.id) || (masterId ? eventTagsMap.get(masterId) : []) || []
+					tagIds: eventTagsMap.get(r.event.id) || (masterId ? eventTagsMap.get(masterId) : []) || [],
+					tagNames: eventTagNamesMap.get(r.event.id) || (masterId ? eventTagNamesMap.get(masterId) : []) || []
 				};
 
 				if (shouldBeSynced) {
@@ -1047,12 +1235,69 @@ export class SyncService {
 				.from(announcementTable)
 				.leftJoin(campaignTable, eq(announcementTable.campaignId, campaignTable.id));
 
+			const { hasLocationFilters: hasAnnLocationFilters, hasTagFilters: hasAnnTagFilters } =
+				this.hasLocationOrTagFilters(config);
+			const annLocationsMap = new Map<string, string[]>();
+			const annTagIdsMap = new Map<string, string[]>();
+			const annTagNamesMap = new Map<string, string[]>();
+
+			if (hasAnnLocationFilters) {
+				try {
+					const rows = await db
+						.select({ announcementId: announcementLocation.announcementId, locationId: announcementLocation.locationId })
+						.from(announcementLocation);
+					if (Array.isArray(rows)) {
+						for (const row of rows) {
+							if (row?.announcementId && row.locationId) {
+								if (!annLocationsMap.has(row.announcementId)) annLocationsMap.set(row.announcementId, []);
+								annLocationsMap.get(row.announcementId)!.push(row.locationId);
+							}
+						}
+					}
+				} catch {
+					// Ignore if not present
+				}
+			}
+
+			if (hasAnnTagFilters) {
+				try {
+					const joinQuery = db
+						.select({ announcementId: announcementTag.announcementId, tagId: announcementTag.tagId, tagName: tagTable.name })
+						.from(announcementTag);
+					const rows = typeof (joinQuery as any).innerJoin === 'function'
+						? await (joinQuery as any).innerJoin(tagTable, eq(announcementTag.tagId, tagTable.id))
+						: await db.select({ announcementId: announcementTag.announcementId, tagId: announcementTag.tagId }).from(announcementTag);
+					if (Array.isArray(rows)) {
+						for (const row of rows) {
+							if (row?.announcementId) {
+								if (!annTagIdsMap.has(row.announcementId)) annTagIdsMap.set(row.announcementId, []);
+								if (row.tagId) annTagIdsMap.get(row.announcementId)!.push(row.tagId);
+								if (row.tagName) {
+									if (!annTagNamesMap.has(row.announcementId)) annTagNamesMap.set(row.announcementId, []);
+									annTagNamesMap.get(row.announcementId)!.push(row.tagName);
+								}
+							}
+						}
+					}
+				} catch {
+					// Ignore if not present
+				}
+			}
+
 			for (const r of allAnnouncementsWithCampaign) {
 				processedAnnouncementIds.add(r.announcement.id);
 				const syncIds = getCampaignTargetIds(r.campaign?.content);
-				const shouldBeSynced = syncIds.includes(config.id) &&
-					r.announcement.status === 'active' &&
-					r.announcement.isPublic === true;
+				let shouldBeSynced = syncIds.includes(config.id);
+				if (shouldBeSynced) {
+					const annFilterContext = (hasAnnLocationFilters || hasAnnTagFilters)
+						? {
+							locationIds: annLocationsMap.get(r.announcement.id) || [],
+							tagIds: annTagIdsMap.get(r.announcement.id) || [],
+							tagNames: annTagNamesMap.get(r.announcement.id) || []
+						}
+						: undefined;
+					shouldBeSynced = this.shouldSyncAnnouncementForConfig(r.announcement, config, provider, annFilterContext);
+				}
 
 				const existingMapping = announcementMappingMap.get(r.announcement.id);
 				const itemSyncState = getItemSyncState(r.campaign?.content, r.announcement.id, config.id);
@@ -2378,10 +2623,15 @@ export class SyncService {
 					id: l.location.id,
 					name: l.location.name,
 					address: l.location.street ? `${l.location.street} ${l.location.houseNumber || ''}`.trim() : undefined,
+					street: l.location.street ?? undefined,
+					houseNumber: l.location.houseNumber ?? undefined,
 					city: l.location.city ?? undefined,
 					country: l.location.country ?? undefined,
 					zip: l.location.zip ?? undefined,
 					province: l.location.state ?? undefined,
+					latitude: l.location.latitude ?? undefined,
+					longitude: l.location.longitude ?? undefined,
+					inclusivitySupport: l.location.inclusivitySupport ?? undefined,
 				}));
 
 				// For backward compatibility, pick the first one as primary
@@ -2389,12 +2639,18 @@ export class SyncService {
 				venueId = primary.id;
 				locationHeroImage = primary.heroImage;
 				venue = {
+					id: primary.id,
 					name: primary.name,
 					address: primary.street ? `${primary.street} ${primary.houseNumber || ''}`.trim() : undefined,
+					street: primary.street ?? undefined,
+					houseNumber: primary.houseNumber ?? undefined,
 					city: primary.city ?? undefined,
 					country: primary.country ?? undefined,
 					zip: primary.zip ?? undefined,
 					province: primary.state ?? undefined,
+					latitude: primary.latitude ?? undefined,
+					longitude: primary.longitude ?? undefined,
+					inclusivitySupport: primary.inclusivitySupport ?? undefined,
 				};
 			} else if (rawLocations.length === 0 && internal.location) {
 				// Fallback to text location only if no structured locations were linked at all
@@ -2860,7 +3116,8 @@ export class SyncService {
 			const batchContext: SyncBatchContext = {
 				eventRecords: batchEventRecords,
 				campaigns: batchCampaigns,
-				associations: batchAssociations
+				associations: batchAssociations,
+				filterContexts: new Map()
 			};
 
 			for (const [key, camp] of campaignRowMap) {
@@ -2921,10 +3178,11 @@ export class SyncService {
 				}
 
 				// Pre-flight check: see if ANY of the items need sync for THIS config
-				// If provider does NOT support native recurrence, expand any series master into occurrences
+				// If provider does NOT support native recurrence, expand any series master into occurrences (unless syncSeriesMode === 'master_only')
 				const expandedItemIds: string[] = [];
+				const syncSeriesMode = config.settings?.syncSeriesMode;
 				for (const itemId of itemIds) {
-					if (entityType === 'event' && provider.supportsNativeRecurrence !== true) {
+					if (entityType === 'event' && provider.supportsNativeRecurrence !== true && syncSeriesMode !== 'master_only') {
 						const evtRow = eventRowMap.get(itemId);
 						if (this.isSeriesMaster(evtRow)) {
 							const occIds = await this.getMasterOccurrenceIds(evtRow!, {
@@ -3189,15 +3447,16 @@ export class SyncService {
 			}
 			if (shouldBeSynced) {
 				try {
-					shouldBeSynced = this.shouldSyncEventForConfig(itemRow, config, provider);
+					const masterId = itemRow?.recurringEventId || (isVirtual ? itemId.split('_inst_')[0] : null);
+					const filterContext = await this.getEntityFilterContext('event', itemId, masterId, batchContext, config);
+					shouldBeSynced = this.shouldSyncEventForConfig(itemRow, config, provider, filterContext);
 				} catch (e) {
 					if (itemRow.status === 'tentative' || !itemRow.isPublic) shouldBeSynced = false;
 				}
 			}
 		} else if (entityType === 'announcement' && shouldBeSynced) {
-			if (itemRow.status !== 'active' || !itemRow.isPublic) {
-				shouldBeSynced = false;
-			}
+			const filterContext = await this.getEntityFilterContext('announcement', itemId, null, batchContext, config);
+			shouldBeSynced = this.shouldSyncAnnouncementForConfig(itemRow, config, provider, filterContext);
 		}
 
 		let hasCampaignSync = !!((campaign?.content as any)?.version === 1 && ((campaign!).content as CampaignContent).items?.[itemId]?.syncs?.[config.id]?.externalId);
@@ -3913,14 +4172,16 @@ export class SyncService {
 				}
 				if (shouldBeSynced) {
 					try {
-						shouldBeSynced = this.shouldSyncEventForConfig(itemRow, config, provider);
+						const eventMasterId = itemRow?.recurringEventId || (isVirtual ? itemId.split('_inst_')[0] : null);
+						const filterContext = await this.getEntityFilterContext('event', itemId, eventMasterId, batchContext, config);
+						shouldBeSynced = this.shouldSyncEventForConfig(itemRow, config, provider, filterContext);
 					} catch (e) {
 						if (itemRow.status === 'tentative' || !itemRow.isPublic) shouldBeSynced = false;
 					}
 				}
 			} else if (entityType === 'announcement' && shouldBeSynced) {
-				const ann = itemRow;
-				if (ann.status !== 'active' || !ann.isPublic) shouldBeSynced = false;
+				const filterContext = await this.getEntityFilterContext('announcement', itemId, null, batchContext, config);
+				shouldBeSynced = this.shouldSyncAnnouncementForConfig(itemRow, config, provider, filterContext);
 			}
 
 			const campContent = (campaign?.content as any)?.version === 1 ? (campaign!).content as CampaignContent : null;

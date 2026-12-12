@@ -53,7 +53,11 @@ export const createAnnouncement = form(createAnnouncementSchema, async (input) =
         // Auto-include default shared sync targets if syncIds was not explicitly provided
         if (input.syncIds === undefined || input.syncIds === null) {
             const defaultConfigs = await db
-                .select({ id: syncConfig.id })
+                .select({
+                    id: syncConfig.id,
+                    providerType: syncConfig.providerType,
+                    settings: syncConfig.settings
+                })
                 .from(syncConfig)
                 .where(
                     and(
@@ -61,7 +65,22 @@ export const createAnnouncement = form(createAnnouncementSchema, async (input) =
                         sql`(${syncConfig.settings}->>'isDefault' = 'true')`
                     )
                 );
-            syncIds = defaultConfigs.map(c => c.id);
+            syncIds = defaultConfigs
+                .filter((c) => {
+                    if (
+                        c.providerType !== 'email' &&
+                        c.providerType !== 'instagram' &&
+                        c.providerType !== 'hilfsangebote-de'
+                    ) {
+                        return false;
+                    }
+                    const s = c.settings as Record<string, any> | null;
+                    if (s?.includeAnnouncements === false || s?.includeAnnouncements === 'false') {
+                        return false;
+                    }
+                    return true;
+                })
+                .map(c => c.id);
         }
 
         await db.transaction(async (tx) => {

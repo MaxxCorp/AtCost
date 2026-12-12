@@ -4,7 +4,7 @@
 
 export type SyncDirection = 'pull' | 'push' | 'bidirectional';
 export type SyncStatus = 'idle' | 'syncing' | 'error' | 'paused';
-export type ProviderType = 'google-calendar' | 'microsoft-calendar' | 'microsoft-contacts' | 'microsoft-resources' | 'webhook' | 'custom' | 'berlin-de-main-calendar' | 'berlin-de-mh-calendar' | 'wp-the-events-calendar' | 'wp-ac-calendar' | 'eventbrite' | 'meetup' | 'seniorennetz-berlin' | 'bewegungsatlas-berlin' | 'email' | 'nebenan-de' | 'instagram' | 'kultur-ring';
+export type ProviderType = 'google-calendar' | 'microsoft-calendar' | 'microsoft-contacts' | 'microsoft-resources' | 'webhook' | 'custom' | 'berlin-de-main-calendar' | 'berlin-de-mh-calendar' | 'wp-the-events-calendar' | 'wp-ac-calendar' | 'eventbrite' | 'meetup' | 'seniorennetz-berlin' | 'bewegungsatlas-berlin' | 'email' | 'nebenan-de' | 'instagram' | 'kultur-ring' | 'hilfsangebote-de';
 
 /**
  * Configuration for a sync provider instance
@@ -101,23 +101,33 @@ export interface ExternalEvent {
 		id?: string;
 		name: string;
 		address?: string;
+		street?: string;
+		houseNumber?: string;
 		city?: string;
 		country?: string;
 		province?: string;
 		zip?: string;
 		phone?: string;
 		website?: string;
+		latitude?: number;
+		longitude?: number;
+		inclusivitySupport?: string;
 	};
 	venues?: Array<{
 		id?: string;
 		name: string;
 		address?: string;
+		street?: string;
+		houseNumber?: string;
 		city?: string;
 		country?: string;
 		province?: string;
 		zip?: string;
 		phone?: string;
 		website?: string;
+		latitude?: number;
+		longitude?: number;
+		inclusivitySupport?: string;
 	}>;
 	organizer?: {
 		name: string;

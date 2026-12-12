@@ -131,10 +131,28 @@ export const createEvent = form(createEventSchema, async (data) => {
                 );
             syncIds = defaultConfigs
                 .filter((c) => {
-                    if (!recurrenceRule) return true;
-                    if (c.providerType === 'berlin-de-main-calendar') return false;
+                    if (c.providerType === 'microsoft-contacts' || c.providerType === 'microsoft-resources') {
+                        return false;
+                    }
                     const s = c.settings as Record<string, any> | null;
-                    if (s?.excludeSeries === true || s?.excludeSeries === 'true' || s?.syncSeriesMode === 'exclude') {
+                    if (!recurrenceRule) {
+                        if (
+                            s?.includeSingleEvents === false ||
+                            s?.includeSingleEvents === 'false' ||
+                            s?.syncSeriesMode === 'series_only'
+                        ) {
+                            return false;
+                        }
+                        return true;
+                    }
+                    if (c.providerType === 'berlin-de-main-calendar') return false;
+                    if (
+                        s?.excludeSeries === true ||
+                        s?.excludeSeries === 'true' ||
+                        s?.syncSeriesMode === 'exclude' ||
+                        s?.includeSeriesEvents === false ||
+                        s?.includeSeriesEvents === 'false'
+                    ) {
                         return false;
                     }
                     return true;

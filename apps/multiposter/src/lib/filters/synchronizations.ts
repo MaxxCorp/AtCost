@@ -15,6 +15,7 @@ export function getSynchronizationFilterGroups(m?: any): FilterGroup[] {
                 { id: "berlin-de-main-calendar", label: "Berlin.de (Main)" },
                 { id: "berlin-de-mh-calendar", label: "Berlin.de (M-H)" },
                 { id: "kultur-ring", label: m?.kultur_ring ? m.kultur_ring() : "Kultur Ring" },
+                { id: "hilfsangebote-de", label: m?.hilfsangebote_de ? m.hilfsangebote_de() : "Hilfsangebote.de" },
                 { id: "wp-the-events-calendar", label: "WP The Events Calendar" },
                 { id: "wp-ac-calendar", label: m?.wp_ac_calendar ? m.wp_ac_calendar() : "WP AC Calendar" },
                 { id: "email", label: "E-Mail (Brevo)" },
@@ -198,7 +199,17 @@ export function matchesEventSelectionRules(event: any, settings: Record<string, 
         (typeof event.recurrence === 'string' && event.recurrence.trim().length > 0)
     );
     const excludeSeries = settings.excludeSeries === true || settings.excludeSeries === 'true' || settings.syncSeriesMode === 'exclude';
-    if (excludeSeries && isSeries) return false;
+    const includeSingleEvents =
+        settings.includeSingleEvents !== false &&
+        settings.includeSingleEvents !== 'false' &&
+        settings.syncSeriesMode !== 'series_only';
+    const includeSeriesEvents =
+        settings.includeSeriesEvents !== false &&
+        settings.includeSeriesEvents !== 'false' &&
+        !excludeSeries;
+
+    if (!isSeries && !includeSingleEvents) return false;
+    if (isSeries && !includeSeriesEvents) return false;
 
     // 3. Status & Visibility
     const excludeNonPublic = settings.excludeNonPublic !== undefined
@@ -244,7 +255,7 @@ export function matchesEventSelectionRules(event: any, settings: Record<string, 
     if (excludedLocs.length > 0 && eventLocIds.some(id => excludedLocs.includes(id))) return false;
     if (includedLocs.length > 0 && !eventLocIds.some(id => includedLocs.includes(id))) return false;
 
-    // 6. Tags
+    // 6. Tags (case-insensitive match against tag IDs and tag names)
     const includedTags = normalizeArray(settings.includedTags);
     const excludedTags = normalizeArray(settings.excludedTags);
     const eventTags: string[] = [];
@@ -259,8 +270,77 @@ export function matchesEventSelectionRules(event: any, settings: Record<string, 
             }
         }
     }
-    if (excludedTags.length > 0 && eventTags.some(t => excludedTags.includes(t))) return false;
-    if (includedTags.length > 0 && !eventTags.some(t => includedTags.includes(t))) return false;
+    if (Array.isArray(event.tagIds)) {
+        for (const id of event.tagIds) {
+            if (id) eventTags.push(String(id));
+        }
+    }
+    const eventTagsLower = new Set(eventTags.map((t) => t.trim().toLowerCase()).filter(Boolean));
+    const excludedTagsLower = excludedTags.map((t) => t.trim().toLowerCase()).filter(Boolean);
+    const includedTagsLower = includedTags.map((t) => t.trim().toLowerCase()).filter(Boolean);
+
+    if (excludedTagsLower.length > 0 && excludedTagsLower.some(t => eventTagsLower.has(t))) return false;
+    if (includedTagsLower.length > 0 && !includedTagsLower.some(t => eventTagsLower.has(t))) return false;
+
+    return true;
+}
+
+/**
+ * Checks whether an announcement matches the content selection rules for announcement-capable providers.
+ */
+export function matchesAnnouncementSelectionRules(announcement: any, settings: Record<string, any>): boolean {
+    if (!announcement) return false;
+    if (settings.includeAnnouncements === false || settings.includeAnnouncements === 'false') return false;
+    if (announcement.status && announcement.status !== 'active') return false;
+
+    const excludeNonPublic = settings.excludeNonPublic !== undefined
+        ? (settings.excludeNonPublic === true || settings.excludeNonPublic === 'true')
+        : true;
+    if (excludeNonPublic && !announcement.isPublic) return false;
+
+    const includedLocs = normalizeArray(settings.includedLocationIds);
+    const excludedLocs = normalizeArray(settings.excludedLocationIds);
+    const annLocIds: string[] = [];
+    if (Array.isArray(announcement.locationIds)) {
+        for (const id of announcement.locationIds) {
+            if (id) annLocIds.push(String(id));
+        }
+    }
+    if (Array.isArray(announcement.locations)) {
+        for (const l of announcement.locations) {
+            if (l?.id) annLocIds.push(l.id);
+            if (l?.locationId) annLocIds.push(l.locationId);
+            if (l?.location?.id) annLocIds.push(l.location.id);
+        }
+    }
+    if (excludedLocs.length > 0 && annLocIds.some(id => excludedLocs.includes(id))) return false;
+    if (includedLocs.length > 0 && !annLocIds.some(id => includedLocs.includes(id))) return false;
+
+    const includedTags = normalizeArray(settings.includedTags);
+    const excludedTags = normalizeArray(settings.excludedTags);
+    const annTags: string[] = [];
+    if (Array.isArray(announcement.tags)) {
+        for (const t of announcement.tags) {
+            if (typeof t === 'string') annTags.push(t);
+            else {
+                if (t?.id) annTags.push(t.id);
+                if (t?.name) annTags.push(t.name);
+                if (t?.tag?.id) annTags.push(t.tag.id);
+                if (t?.tag?.name) annTags.push(t.tag.name);
+            }
+        }
+    }
+    if (Array.isArray(announcement.tagIds)) {
+        for (const id of announcement.tagIds) {
+            if (id) annTags.push(String(id));
+        }
+    }
+    const annTagsLower = new Set(annTags.map((t) => t.trim().toLowerCase()).filter(Boolean));
+    const excludedTagsLower = excludedTags.map((t) => t.trim().toLowerCase()).filter(Boolean);
+    const includedTagsLower = includedTags.map((t) => t.trim().toLowerCase()).filter(Boolean);
+
+    if (excludedTagsLower.length > 0 && excludedTagsLower.some(t => annTagsLower.has(t))) return false;
+    if (includedTagsLower.length > 0 && !includedTagsLower.some(t => annTagsLower.has(t))) return false;
 
     return true;
 }

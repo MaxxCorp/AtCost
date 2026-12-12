@@ -29,7 +29,9 @@
 		ChevronDown,
 		Sparkles,
 		Eye,
-		Info
+		Info,
+		Tag as TagIcon,
+		Megaphone,
 	} from "@lucide/svelte";
 	import { toast } from "svelte-sonner";
 	import * as m from "#lib/paraglide/messages.js";
@@ -39,6 +41,7 @@
 	import KioskMultiSelect from "../kiosks/KioskMultiSelect.svelte";
 	import { listLocations } from "../../../routes/locations/list.remote";
 	import { listEvents } from "../../../routes/events/list.remote";
+	import { listAnnouncements } from "../../../routes/announcements/list.remote";
 	import { listTags } from "../../../routes/tags/list.remote";
 	import { listEventRoles } from "../../../routes/event-roles/list.remote";
 	import {
@@ -56,8 +59,18 @@
 	import { readContact } from "../../../routes/contacts/[id]/read.remote";
 	import { createContactSchema, updateContactSchema } from "@ac/validations";
 	import { getContactFilterGroups } from "#lib/filters/index.js";
-	import { getDerivedEventContacts, type DerivedRecipientContact, isEmployeeContact } from "#lib/filters/synchronizations.js";
-	import { testMicrosoftTarget, testWpAcCalendarTarget } from "../../../routes/synchronizations/test-target.remote";
+	import {
+		getDerivedEventContacts,
+		type DerivedRecipientContact,
+		isEmployeeContact,
+		matchesEventSelectionRules,
+		matchesAnnouncementSelectionRules,
+	} from "#lib/filters/synchronizations.js";
+	import {
+		testMicrosoftTarget,
+		testWpAcCalendarTarget,
+		testHilfsangeboteTarget,
+	} from "../../../routes/synchronizations/test-target.remote";
 	import {
 		listMicrosoftMailboxes,
 		listMicrosoftCalendars,
@@ -119,6 +132,13 @@
 			name: "Kultur Ring",
 			description: "Push events to Kultur Ring (db.kulturring.berlin)",
 			icon: Calendar,
+			available: true,
+		},
+		{
+			id: "hilfsangebote-de" as const,
+			name: "Hilfsangebote.de",
+			description: "Publish offers & services (events, series & announcements) to hilfsangebote.de",
+			icon: Globe,
 			available: true,
 		},
 		{
@@ -274,6 +294,73 @@
 	let krUsername = $state(untrack(() => initialData?.credentials?.username || ""));
 	let krPassword = $state(untrack(() => initialData?.credentials?.password || ""));
 	let krEinrichtungId = $state(untrack(() => initialData?.settings?.einrichtungId || ""));
+
+	const HA_CATEGORIES = ["Beratung", "Bewegung", "Bildung", "Freizeit", "Links", "Tipps"] as const;
+	const HA_LANGUAGES = ["Deutsch", "Englisch", "Persisch", "Polnisch", "Russisch", "Ukrainisch", "Vietnamesisch"] as const;
+	const HA_ACCESSIBILITY = ["Bewegungsstörung", "Blindheit/Sehbehinderung", "Gehörlosigkeit/Schwerhörigkeit"] as const;
+
+	function parseStringListInitial(raw: unknown, fallback: string[] = []): string[] {
+		if (Array.isArray(raw)) return raw.map((x) => String(x).trim()).filter(Boolean);
+		if (typeof raw === "string" && raw.trim()) {
+			try {
+				const parsed = JSON.parse(raw);
+				if (Array.isArray(parsed)) return parsed.map((x) => String(x).trim()).filter(Boolean);
+			} catch {
+				// fallback
+			}
+			return [raw.trim()];
+		}
+		return fallback;
+	}
+
+	let haBaseUrl = $state(untrack(() => initialData?.settings?.baseUrl || "https://www.hilfsangebote.de/ha_admin"));
+	let haUsername = $state(untrack(() => initialData?.credentials?.username || ""));
+	let haPassword = $state(untrack(() => initialData?.credentials?.password || ""));
+	let haAnbieterId = $state(untrack(() => initialData?.settings?.anbieterId || ""));
+	let haAnbieterName = $state(untrack(() => initialData?.settings?.anbieterName || ""));
+	let haOfferValidityMonths = $state<number>(
+		untrack(() => {
+			const val = Number(initialData?.settings?.offerValidityMonths);
+			return Number.isFinite(val) && val > 0 ? val : 12;
+		})
+	);
+	let haDefaultRemark = $state(untrack(() => initialData?.settings?.defaultRemark || ""));
+	let haDefaultContactName = $state(untrack(() => initialData?.settings?.defaultContactName || ""));
+	let haDefaultContactPhone = $state(untrack(() => initialData?.settings?.defaultContactPhone || ""));
+	let haDefaultContactEmail = $state(untrack(() => initialData?.settings?.defaultContactEmail || ""));
+	let haCategories = $state<string[]>(untrack(() => parseStringListInitial(initialData?.settings?.hilfsangeboteCategories, [])));
+	let haLanguages = $state<string[]>(untrack(() => parseStringListInitial(initialData?.settings?.hilfsangeboteLanguages, ["Deutsch"])));
+	let haAccessibility = $state<string[]>(untrack(() => parseStringListInitial(initialData?.settings?.hilfsangeboteAccessibility, [])));
+	let haAnbieterOptions = $state<Array<{ id: string; name: string }>>([]);
+	let haTesting = $state(false);
+	let haTestResult = $state<{ success: boolean; message: string } | null>(null);
+
+	function toggleHaListValue(list: string[], value: string): string[] {
+		return list.includes(value) ? list.filter((x) => x !== value) : [...list, value];
+	}
+
+	async function runHaConnectionTest() {
+		haTesting = true;
+		haTestResult = null;
+		try {
+			const res = await testHilfsangeboteTarget({
+				baseUrl: haBaseUrl,
+				username: haUsername,
+				password: haPassword,
+			});
+			haTestResult = { success: res.success, message: res.message };
+			if (res.anbieterOptions && res.anbieterOptions.length > 0) {
+				haAnbieterOptions = res.anbieterOptions;
+			}
+		} catch (err: any) {
+			haTestResult = {
+				success: false,
+				message: err?.message || "Connection test failed",
+			};
+		} finally {
+			haTesting = false;
+		}
+	}
 	let nebenanEmail = $state(untrack(() => initialData?.credentials?.email || ""));
 	let nebenanPassword = $state(untrack(() => initialData?.credentials?.password || ""));
 	let nebenanProfileId = $state(untrack(() => initialData?.settings?.profileId || ""));
@@ -396,11 +483,43 @@
 	let excludeSeries = $state<boolean>(
 		untrack(() => {
 			const val = initialData?.settings?.excludeSeries;
-			return val === true || val === "true" || val === 1;
+			return val === true || val === "true" || val === 1 || initialData?.settings?.syncSeriesMode === "exclude";
 		})
 	);
-	let syncSeriesMode = $state<"all" | "exclude" | "master_only">(
-		untrack(() => initialData?.settings?.syncSeriesMode || (initialData?.settings?.excludeSeries ? "exclude" : "all"))
+	let syncSeriesMode = $state<"all" | "exclude" | "master_only" | "series_only">(
+		untrack(() => {
+			const mode = initialData?.settings?.syncSeriesMode;
+			if (mode === "all" || mode === "exclude" || mode === "master_only" || mode === "series_only") return mode;
+			if (initialData?.settings?.excludeSeries === true || initialData?.settings?.excludeSeries === "true") return "exclude";
+			if (initialData?.settings?.includeSingleEvents === false || initialData?.settings?.includeSingleEvents === "false") return "series_only";
+			return "all";
+		})
+	);
+	let includeSingleEvents = $state<boolean>(
+		untrack(() => {
+			if (initialData?.settings?.syncSeriesMode === "series_only") return false;
+			const val = initialData?.settings?.includeSingleEvents;
+			return val === undefined ? true : (val === true || val === "true" || val === 1);
+		})
+	);
+	let includeSeriesEvents = $state<boolean>(
+		untrack(() => {
+			if (
+				initialData?.settings?.excludeSeries === true ||
+				initialData?.settings?.excludeSeries === "true" ||
+				initialData?.settings?.syncSeriesMode === "exclude"
+			) {
+				return false;
+			}
+			const val = initialData?.settings?.includeSeriesEvents;
+			return val === undefined ? true : (val === true || val === "true" || val === 1);
+		})
+	);
+	let includeAnnouncements = $state<boolean>(
+		untrack(() => {
+			const val = initialData?.settings?.includeAnnouncements;
+			return val === undefined ? true : (val === true || val === "true" || val === 1);
+		})
 	);
 	let excludeNonPublic = $state<boolean>(
 		untrack(() => {
@@ -631,6 +750,38 @@
 		totalMatching: previewDerivedContacts.length,
 		eventsCount: events?.length ?? 0
 	}));
+
+	const matchingContentStats = $derived.by(() => {
+		let seriesCount = 0;
+		let singleCount = 0;
+		for (const evt of events as any[]) {
+			if (!matchesEventSelectionRules(evt, currentSyncSettings)) continue;
+			const isSeries = Boolean(
+				evt.seriesId ||
+				evt.recurringEventId ||
+				(Array.isArray(evt.recurrence) && evt.recurrence.length > 0) ||
+				(typeof evt.recurrence === "string" && evt.recurrence.trim().length > 0)
+			);
+			if (isSeries) seriesCount++;
+			else singleCount++;
+		}
+
+		let announcementCount = 0;
+		if (supportsAnnouncements) {
+			for (const ann of announcements as any[]) {
+				if (matchesAnnouncementSelectionRules(ann, currentSyncSettings)) {
+					announcementCount++;
+				}
+			}
+		}
+
+		return {
+			seriesCount,
+			singleCount,
+			announcementCount,
+			totalCount: seriesCount + singleCount + announcementCount
+		};
+	});
 	let participantRoleFilterMode = $state<"all" | "include" | "exclude">(
 		untrack(() => {
 			const mode = initialData?.settings?.participantRoleFilterMode;
@@ -721,6 +872,115 @@
 
 	const eventsQuery = listEvents({ limit: 1000 });
 	const events = $derived(eventsQuery.current?.data ?? []);
+
+	const announcementsQuery = listAnnouncements({ limit: 1000 });
+	const announcements = $derived(announcementsQuery.current?.data ?? []);
+
+	const supportsAnnouncements = $derived(
+		selectedProvider === "hilfsangebote-de" ||
+		selectedProvider === "email" ||
+		selectedProvider === "instagram"
+	);
+
+	const supportsNativeRecurrence = $derived(
+		selectedProvider === "google-calendar" ||
+		selectedProvider === "microsoft-calendar" ||
+		selectedProvider === "wp-ac-calendar" ||
+		selectedProvider === "berlin-de-mh-calendar" ||
+		selectedProvider === "hilfsangebote-de"
+	);
+
+	const tagNameById = $derived.by(() => {
+		const map: Record<string, string> = {};
+		for (const t of tags as Array<{ id: string; name: string }>) {
+			if (t?.id && t?.name) map[t.id] = t.name;
+		}
+		return map;
+	});
+
+	const angebotTag = $derived(
+		(tags as Array<{ id: string; name: string }>).find(
+			(t) => t?.name?.trim().toLowerCase() === "angebot"
+		)
+	);
+
+	function getAngebotTagToken(): string {
+		return angebotTag?.id || "Angebot";
+	}
+
+	function isAngebotToken(token: string): boolean {
+		const lower = token.trim().toLowerCase();
+		if (lower === "angebot") return true;
+		if (angebotTag?.id && lower === angebotTag.id.toLowerCase()) return true;
+		const mapped = tagNameById[token];
+		return Boolean(mapped && mapped.trim().toLowerCase() === "angebot");
+	}
+
+	const isAngebotTagIncluded = $derived(includedTags.some((t) => isAngebotToken(t)));
+
+	function toggleAngebotIncludedTag() {
+		if (isAngebotTagIncluded) {
+			includedTags = includedTags.filter((t) => !isAngebotToken(t));
+		} else {
+			includedTags = [...includedTags, getAngebotTagToken()];
+		}
+	}
+
+	function resolveDisplayTagLabel(token: string): string {
+		return tagNameById[token] || token;
+	}
+
+	function applyContentPreset(preset: "angebot_series" | "angebot_all" | "series_all" | "all_public") {
+		if (preset === "angebot_series") {
+			includeSeriesEvents = true;
+			includeSingleEvents = false;
+			includeAnnouncements = false;
+			excludeSeries = false;
+			syncSeriesMode = "series_only";
+			includedTags = [getAngebotTagToken()];
+			excludedTags = [];
+		} else if (preset === "angebot_all") {
+			includeSeriesEvents = true;
+			includeSingleEvents = true;
+			includeAnnouncements = true;
+			excludeSeries = false;
+			syncSeriesMode = "all";
+			includedTags = [getAngebotTagToken()];
+			excludedTags = [];
+		} else if (preset === "series_all") {
+			includeSeriesEvents = true;
+			includeSingleEvents = false;
+			includeAnnouncements = false;
+			excludeSeries = false;
+			syncSeriesMode = "series_only";
+			includedTags = [];
+		} else {
+			includeSeriesEvents = true;
+			includeSingleEvents = true;
+			includeAnnouncements = true;
+			excludeSeries = false;
+			syncSeriesMode = "all";
+			includedTags = [];
+		}
+	}
+
+	const activeContentPreset = $derived.by<"angebot_series" | "angebot_all" | "series_all" | "all_public" | "custom">(() => {
+		const onlyAngebotIncluded = includedTags.length === 1 && isAngebotTagIncluded && excludedTags.length === 0;
+		const noTags = includedTags.length === 0 && excludedTags.length === 0;
+		if (includeSeriesEvents && !includeSingleEvents && (!supportsAnnouncements || !includeAnnouncements) && onlyAngebotIncluded) {
+			return "angebot_series";
+		}
+		if (includeSeriesEvents && includeSingleEvents && (!supportsAnnouncements || includeAnnouncements) && onlyAngebotIncluded) {
+			return "angebot_all";
+		}
+		if (includeSeriesEvents && !includeSingleEvents && (!supportsAnnouncements || !includeAnnouncements) && noTags) {
+			return "series_all";
+		}
+		if (includeSeriesEvents && includeSingleEvents && (!supportsAnnouncements || includeAnnouncements) && noTags) {
+			return "all_public";
+		}
+		return "custom";
+	});
 
 	const isCalendarMode = $derived(
 		rangeMode === "next_week" ||
@@ -947,6 +1207,9 @@
 		// Event filters
 		excludeSeries,
 		syncSeriesMode,
+		includeSingleEvents,
+		includeSeriesEvents,
+		includeAnnouncements,
 		excludeNonPublic,
 		excludeTentative,
 		excludeCancelled,
@@ -1087,6 +1350,7 @@
 			selectedProvider === "berlin-de-main-calendar" ||
 			selectedProvider === "berlin-de-mh-calendar" ||
 			selectedProvider === "kultur-ring" ||
+			selectedProvider === "hilfsangebote-de" ||
 			selectedProvider === "wp-the-events-calendar" ||
 			selectedProvider === "wp-ac-calendar" ||
 			selectedProvider === "eventbrite" ||
@@ -1145,7 +1409,15 @@
 					: provider.available
 						? 'border-gray-200 hover:border-gray-300'
 						: 'border-gray-100 bg-gray-50 opacity-50 cursor-not-allowed'}"
-				onclick={() => provider.available && (selectedProvider = provider.id)}
+				onclick={() => {
+					if (!provider.available) return;
+					selectedProvider = provider.id;
+					if (!isUpdating && provider.id === "hilfsangebote-de") {
+						direction = "push";
+						isDefault = true;
+						applyContentPreset("angebot_series");
+					}
+				}}
 			>
 				<div class="rounded-lg p-1.5 shrink-0 {selectedProvider === provider.id ? 'bg-blue-200' : 'bg-gray-100'}">
 					<Icon class="h-5 w-5 {selectedProvider === provider.id ? 'text-blue-600' : 'text-gray-600'}" />
@@ -2092,6 +2364,266 @@
 			</div>
 		{/if}
 
+		{#if selectedProvider === "hilfsangebote-de"}
+			<div class="border border-teal-200 bg-teal-50/40 rounded-xl p-5 space-y-5">
+				<div class="flex items-center gap-2 border-b border-teal-200 pb-3">
+					<Globe class="h-5 w-5 text-teal-600" />
+					<h3 class="font-semibold text-gray-900 text-base">
+						{m.hilfsangebote_de()} Configuration
+					</h3>
+				</div>
+
+				<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+					<div class="md:col-span-2">
+						<label for="haBaseUrl" class="block text-sm font-medium text-gray-700 mb-1">
+							{m.ha_admin_url()}
+						</label>
+						<input
+							{...fields.settings.baseUrl.as("url")}
+							id="haBaseUrl"
+							bind:value={haBaseUrl}
+							placeholder="https://www.hilfsangebote.de/ha_admin"
+							class="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm"
+						/>
+					</div>
+
+					<div>
+						<label for="haUsername" class="block text-sm font-medium text-gray-700 mb-1">
+							{m.ha_username()}
+						</label>
+						<input
+							{...fields.credentials.username.as("text")}
+							id="haUsername"
+							bind:value={haUsername}
+							required
+							placeholder="adminha"
+							class="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm"
+						/>
+					</div>
+
+					<div>
+						<label for="haPassword" class="block text-sm font-medium text-gray-700 mb-1">
+							{m.ha_password()}
+						</label>
+						<input
+							{...fields.credentials.password.as("password")}
+							id="haPassword"
+							bind:value={haPassword}
+							required
+							placeholder="Password"
+							class="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm"
+						/>
+					</div>
+				</div>
+
+				<div class="flex flex-wrap items-center gap-3">
+					<button
+						type="button"
+						disabled={haTesting || !haUsername.trim() || !haPassword.trim()}
+						onclick={runHaConnectionTest}
+						class="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-lg border border-teal-300 bg-white text-teal-800 hover:bg-teal-50 disabled:opacity-50 disabled:cursor-not-allowed"
+					>
+						<RefreshCw class="h-4 w-4 {haTesting ? 'animate-spin' : ''}" />
+						{haTesting ? m.ha_testing() : m.ha_test_and_load()}
+					</button>
+
+					{#if haTestResult}
+						<div class="flex items-center gap-1.5 text-sm {haTestResult.success ? 'text-green-700' : 'text-red-700'}">
+							{#if haTestResult.success}
+								<CheckCircle2 class="h-4 w-4 shrink-0" />
+							{:else}
+								<AlertCircle class="h-4 w-4 shrink-0" />
+							{/if}
+							<span>{haTestResult.message}</span>
+						</div>
+					{/if}
+				</div>
+
+				<!-- Anbieter Selection -->
+				<div class="space-y-2">
+					<label for="haAnbieterSelect" class="block text-sm font-medium text-gray-700">
+						{m.ha_anbieter_label()}
+					</label>
+					{#if haAnbieterOptions.length > 0}
+						<select
+							id="haAnbieterSelect"
+							value={haAnbieterId}
+							onchange={(e) => {
+								haAnbieterId = e.currentTarget.value;
+								const found = haAnbieterOptions.find((o) => o.id === haAnbieterId);
+								haAnbieterName = found ? found.name : "";
+							}}
+							class="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm"
+						>
+							<option value="">{m.ha_anbieter_auto()}</option>
+							{#each haAnbieterOptions as opt (opt.id)}
+								<option value={opt.id}>{opt.name} (#{opt.id})</option>
+							{/each}
+						</select>
+					{:else}
+						<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+							<input
+								id="haAnbieterSelect"
+								type="text"
+								bind:value={haAnbieterId}
+								placeholder="Anbieter ID (optional, e.g. 188)"
+								class="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm"
+							/>
+							<input
+								type="text"
+								bind:value={haAnbieterName}
+								placeholder="Anbieter Name (auto-match fallback)"
+								class="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm"
+							/>
+						</div>
+					{/if}
+					<p class="text-xs text-gray-500">{m.ha_anbieter_hint()}</p>
+					{#if fields?.settings?.anbieterId}
+						<input {...fields.settings.anbieterId.as("hidden", haAnbieterId)} />
+					{/if}
+					{#if fields?.settings?.anbieterName}
+						<input {...fields.settings.anbieterName.as("hidden", haAnbieterName)} />
+					{/if}
+				</div>
+
+				<!-- Default Categories -->
+				<div class="space-y-2">
+					<span class="block text-sm font-medium text-gray-700">{m.ha_default_categories()}</span>
+					<div class="flex flex-wrap gap-2">
+						{#each HA_CATEGORIES as cat (cat)}
+							{@const active = haCategories.includes(cat)}
+							<button
+								type="button"
+								onclick={() => (haCategories = toggleHaListValue(haCategories, cat))}
+								class="px-3 py-1 rounded-full text-xs font-medium border transition-colors {active ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'}"
+							>
+								{cat}
+							</button>
+						{/each}
+					</div>
+					{#if fields?.settings?.hilfsangeboteCategories}
+						<input {...fields.settings.hilfsangeboteCategories.as("hidden", JSON.stringify(haCategories))} />
+					{/if}
+				</div>
+
+				<!-- Default Languages -->
+				<div class="space-y-2">
+					<span class="block text-sm font-medium text-gray-700">{m.ha_default_languages()}</span>
+					<div class="flex flex-wrap gap-2">
+						{#each HA_LANGUAGES as lang (lang)}
+							{@const active = haLanguages.includes(lang)}
+							<button
+								type="button"
+								onclick={() => (haLanguages = toggleHaListValue(haLanguages, lang))}
+								class="px-3 py-1 rounded-full text-xs font-medium border transition-colors {active ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'}"
+							>
+								{lang}
+							</button>
+						{/each}
+					</div>
+					{#if fields?.settings?.hilfsangeboteLanguages}
+						<input {...fields.settings.hilfsangeboteLanguages.as("hidden", JSON.stringify(haLanguages))} />
+					{/if}
+				</div>
+
+				<!-- Default Accessibility -->
+				<div class="space-y-2">
+					<span class="block text-sm font-medium text-gray-700">{m.ha_default_accessibility()}</span>
+					<div class="flex flex-wrap gap-2">
+						{#each HA_ACCESSIBILITY as acc (acc)}
+							{@const active = haAccessibility.includes(acc)}
+							<button
+								type="button"
+								onclick={() => (haAccessibility = toggleHaListValue(haAccessibility, acc))}
+								class="px-3 py-1 rounded-full text-xs font-medium border transition-colors {active ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'}"
+							>
+								{acc}
+							</button>
+						{/each}
+					</div>
+					{#if fields?.settings?.hilfsangeboteAccessibility}
+						<input {...fields.settings.hilfsangeboteAccessibility.as("hidden", JSON.stringify(haAccessibility))} />
+					{/if}
+				</div>
+
+				<!-- Ongoing Validity & Default Remark -->
+				<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+					<div>
+						<label for="haOfferValidityMonths" class="block text-sm font-medium text-gray-700 mb-1">
+							{m.ha_validity_months()}
+						</label>
+						<input
+							id="haOfferValidityMonths"
+							type="number"
+							min="1"
+							max="60"
+							bind:value={haOfferValidityMonths}
+							class="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm"
+						/>
+						<p class="text-xs text-gray-500 mt-1">{m.ha_validity_months_hint()}</p>
+						{#if fields?.settings?.offerValidityMonths}
+							<input {...fields.settings.offerValidityMonths.as("hidden", String(haOfferValidityMonths))} />
+						{/if}
+					</div>
+
+					<div>
+						<label for="haDefaultRemark" class="block text-sm font-medium text-gray-700 mb-1">
+							{m.ha_default_remark()}
+						</label>
+						<input
+							{...fields.settings.defaultRemark.as("text")}
+							id="haDefaultRemark"
+							bind:value={haDefaultRemark}
+							placeholder="z.B. Anmeldung telefonisch erbeten"
+							class="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm"
+						/>
+					</div>
+				</div>
+
+				<!-- Fallback Contact Details -->
+				<details class="border-t border-teal-200/70 pt-3">
+					<summary class="text-xs font-semibold text-teal-900 cursor-pointer select-none">
+						Fallback Contact (Ansprechpartner)
+					</summary>
+					<div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
+						<div>
+							<label for="haDefaultContactName" class="block text-xs font-medium text-gray-700 mb-1">
+								{m.ha_default_contact_name()}
+							</label>
+							<input
+								{...fields.settings.defaultContactName.as("text")}
+								id="haDefaultContactName"
+								bind:value={haDefaultContactName}
+								class="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-md text-xs"
+							/>
+						</div>
+						<div>
+							<label for="haDefaultContactPhone" class="block text-xs font-medium text-gray-700 mb-1">
+								{m.ha_default_contact_phone()}
+							</label>
+							<input
+								{...fields.settings.defaultContactPhone.as("text")}
+								id="haDefaultContactPhone"
+								bind:value={haDefaultContactPhone}
+								class="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-md text-xs"
+							/>
+						</div>
+						<div>
+							<label for="haDefaultContactEmail" class="block text-xs font-medium text-gray-700 mb-1">
+								{m.ha_default_contact_email()}
+							</label>
+							<input
+								{...fields.settings.defaultContactEmail.as("email")}
+								id="haDefaultContactEmail"
+								bind:value={haDefaultContactEmail}
+								class="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-md text-xs"
+							/>
+						</div>
+					</div>
+				</details>
+			</div>
+		{/if}
+
 		{#if selectedProvider === "nebenan-de"}
 			<div>
 				<label for="nebenanEmail" class="block text-sm font-medium text-gray-700 mb-1">
@@ -2615,6 +3147,7 @@
 					'berlin-de-main-calendar' ||
 					selectedProvider === 'berlin-de-mh-calendar' ||
 					selectedProvider === 'kultur-ring' ||
+					selectedProvider === 'hilfsangebote-de' ||
 					selectedProvider === 'wp-the-events-calendar' ||
 					selectedProvider === 'seniorennetz-berlin' ||
 					selectedProvider === 'email' ||
@@ -2637,6 +3170,7 @@
 					disabled={(selectedProvider === "berlin-de-main-calendar" ||
 						selectedProvider === "berlin-de-mh-calendar" ||
 						selectedProvider === "kultur-ring" ||
+						selectedProvider === "hilfsangebote-de" ||
 						selectedProvider === "wp-the-events-calendar" ||
 						selectedProvider === "seniorennetz-berlin" ||
 						selectedProvider === "email" ||
@@ -2656,7 +3190,7 @@
 					<div class="text-sm text-gray-600">
 						{dir.description}
 					</div>
-					{#if (selectedProvider === "berlin-de-main-calendar" || selectedProvider === "berlin-de-mh-calendar" || selectedProvider === "kultur-ring" || selectedProvider === "wp-the-events-calendar" || selectedProvider === "seniorennetz-berlin" || selectedProvider === "email" || selectedProvider === "nebenan-de" || selectedProvider === "instagram" || selectedProvider === "bewegungsatlas-berlin" || selectedProvider === "eventbrite" || selectedProvider === "meetup") && dir.value !== "push"}
+					{#if (selectedProvider === "berlin-de-main-calendar" || selectedProvider === "berlin-de-mh-calendar" || selectedProvider === "kultur-ring" || selectedProvider === "hilfsangebote-de" || selectedProvider === "wp-the-events-calendar" || selectedProvider === "seniorennetz-berlin" || selectedProvider === "email" || selectedProvider === "nebenan-de" || selectedProvider === "instagram" || selectedProvider === "bewegungsatlas-berlin" || selectedProvider === "eventbrite" || selectedProvider === "meetup") && dir.value !== "push"}
 						<div class="text-xs text-orange-600 mt-1">
 							Not supported for {selectedProvider === "berlin-de-main-calendar"
 								? "Berlin.de"
@@ -2664,7 +3198,9 @@
 									? "Berlin.de (MH)"
 									: selectedProvider === "kultur-ring"
 										? "Kultur Ring"
-										: selectedProvider === "wp-the-events-calendar"
+										: selectedProvider === "hilfsangebote-de"
+											? "Hilfsangebote.de"
+											: selectedProvider === "wp-the-events-calendar"
 										? "WordPress Events Calendar"
 										: selectedProvider === "seniorennetz-berlin"
 											? "Seniorennetz Berlin"
@@ -2688,9 +3224,9 @@
 </div>
 
 {#if isEventProvider}
-	<!-- Event Selection & Filtering Rules (Kiosk-style fine-grained control) -->
+	<!-- Content Selection & Filtering Rules -->
 	<div class="bg-white shadow rounded-lg p-6 space-y-6">
-		<div class="flex items-start justify-between border-b pb-4">
+		<div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b pb-4">
 			<div>
 				<h2 class="text-xl font-semibold flex items-center gap-2 text-gray-900">
 					<SlidersHorizontal class="w-5 h-5 text-blue-600" />
@@ -2700,72 +3236,230 @@
 					{m.sync_event_selection_description()}
 				</p>
 			</div>
-		</div>
-
-		<!-- Recurring Series Edge-Case Handling -->
-		<div class="bg-blue-50/60 border border-blue-200 rounded-lg p-4 space-y-3">
-			<div class="flex items-center justify-between">
-				<label class="flex items-center gap-2 cursor-pointer font-medium text-sm text-blue-950">
-					<input
-						type="checkbox"
-						checked={excludeSeries}
-						onchange={(e) => {
-							excludeSeries = e.currentTarget.checked;
-							syncSeriesMode = excludeSeries ? "exclude" : "all";
-						}}
-						class="rounded border-blue-300 text-blue-600 focus:ring-blue-500 h-4 w-4"
-					/>
-					<span>{m.exclude_series_events()}</span>
-				</label>
-				<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold {excludeSeries ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'}">
-					{excludeSeries ? m.sync_series_exclude() : m.sync_series_all()}
+			<div class="shrink-0">
+				<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+					<CheckCircle2 class="w-3.5 h-3.5 text-emerald-600" />
+					{#if supportsAnnouncements}
+						{m.sync_matching_preview_with_ann({
+							total: matchingContentStats.totalCount,
+							series: matchingContentStats.seriesCount,
+							single: matchingContentStats.singleCount,
+							announcements: matchingContentStats.announcementCount,
+						})}
+					{:else}
+						{m.sync_matching_preview_count({
+							total: matchingContentStats.totalCount,
+							series: matchingContentStats.seriesCount,
+							single: matchingContentStats.singleCount,
+						})}
+					{/if}
 				</span>
 			</div>
+		</div>
+
+		<!-- Quick Content Filter Presets -->
+		<div class="space-y-2.5">
+			<span class="block text-xs font-semibold uppercase tracking-wider text-gray-500">
+				{m.sync_content_presets_label()}
+			</span>
+			<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+				<button
+					type="button"
+					onclick={() => applyContentPreset("angebot_series")}
+					class="p-3 rounded-xl border-2 text-left transition-all flex flex-col justify-between gap-1.5 {activeContentPreset === 'angebot_series' ? 'border-teal-600 bg-teal-50/70 shadow-sm' : selectedProvider === 'hilfsangebote-de' ? 'border-teal-200 bg-teal-50/20 hover:border-teal-400' : 'border-gray-200 hover:border-gray-300 bg-white'}"
+				>
+					<div class="flex items-center justify-between gap-1.5">
+						<span class="text-xs font-bold text-gray-900 flex items-center gap-1">
+							<Sparkles class="w-3.5 h-3.5 text-teal-600 shrink-0" />
+							{m.sync_preset_angebot_series()}
+						</span>
+					</div>
+					<span class="text-[11px] text-gray-600 leading-snug">
+						{m.sync_preset_angebot_series_desc()}
+					</span>
+					{#if selectedProvider === "hilfsangebote-de"}
+						<span class="self-start inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-teal-100 text-teal-800">
+							{m.sync_primary_offer_badge()}
+						</span>
+					{/if}
+				</button>
+
+				<button
+					type="button"
+					onclick={() => applyContentPreset("angebot_all")}
+					class="p-3 rounded-xl border-2 text-left transition-all flex flex-col justify-between gap-1.5 {activeContentPreset === 'angebot_all' ? 'border-blue-600 bg-blue-50/60 shadow-sm' : 'border-gray-200 hover:border-gray-300 bg-white'}"
+				>
+					<span class="text-xs font-bold text-gray-900">{m.sync_preset_angebot_all()}</span>
+					<span class="text-[11px] text-gray-600 leading-snug">{m.sync_preset_angebot_all_desc()}</span>
+				</button>
+
+				<button
+					type="button"
+					onclick={() => applyContentPreset("series_all")}
+					class="p-3 rounded-xl border-2 text-left transition-all flex flex-col justify-between gap-1.5 {activeContentPreset === 'series_all' ? 'border-blue-600 bg-blue-50/60 shadow-sm' : 'border-gray-200 hover:border-gray-300 bg-white'}"
+				>
+					<span class="text-xs font-bold text-gray-900">{m.sync_preset_series_all()}</span>
+					<span class="text-[11px] text-gray-600 leading-snug">{m.sync_preset_series_all_desc()}</span>
+				</button>
+
+				<button
+					type="button"
+					onclick={() => applyContentPreset("all_public")}
+					class="p-3 rounded-xl border-2 text-left transition-all flex flex-col justify-between gap-1.5 {activeContentPreset === 'all_public' ? 'border-blue-600 bg-blue-50/60 shadow-sm' : 'border-gray-200 hover:border-gray-300 bg-white'}"
+				>
+					<span class="text-xs font-bold text-gray-900">{m.sync_preset_all_public()}</span>
+					<span class="text-[11px] text-gray-600 leading-snug">{m.sync_preset_all_public_desc()}</span>
+				</button>
+			</div>
+		</div>
+
+		<!-- Content Types & Series Mode -->
+		<div class="bg-blue-50/60 border border-blue-200 rounded-lg p-4 space-y-3">
+			<span class="block text-xs font-semibold uppercase tracking-wider text-blue-900">
+				{m.sync_content_types_label()}
+			</span>
+			<div class="grid grid-cols-1 {supportsAnnouncements ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3">
+				<label class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors {includeSeriesEvents ? 'bg-white border-blue-400 shadow-2xs' : 'bg-white/70 border-gray-200 hover:bg-white'}">
+					<input
+						type="checkbox"
+						checked={includeSeriesEvents}
+						onchange={(e) => {
+							includeSeriesEvents = e.currentTarget.checked;
+							if (!includeSeriesEvents) {
+								excludeSeries = true;
+								syncSeriesMode = "exclude";
+							} else {
+								excludeSeries = false;
+								syncSeriesMode = includeSingleEvents ? (syncSeriesMode === "master_only" ? "master_only" : "all") : "series_only";
+							}
+						}}
+						class="mt-0.5 rounded border-blue-300 text-blue-600 focus:ring-blue-500 h-4 w-4"
+					/>
+					<div class="min-w-0">
+						<span class="font-semibold text-sm text-gray-900 block">{m.sync_content_series_label()}</span>
+						<span class="text-xs text-gray-500 block">{m.sync_content_series_desc()}</span>
+					</div>
+				</label>
+
+				<label class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors {includeSingleEvents ? 'bg-white border-blue-400 shadow-2xs' : 'bg-white/70 border-gray-200 hover:bg-white'}">
+					<input
+						type="checkbox"
+						checked={includeSingleEvents}
+						onchange={(e) => {
+							includeSingleEvents = e.currentTarget.checked;
+							if (includeSeriesEvents) {
+								syncSeriesMode = includeSingleEvents ? (syncSeriesMode === "master_only" ? "master_only" : "all") : "series_only";
+							}
+						}}
+						class="mt-0.5 rounded border-blue-300 text-blue-600 focus:ring-blue-500 h-4 w-4"
+					/>
+					<div class="min-w-0">
+						<span class="font-semibold text-sm text-gray-900 block">{m.sync_content_single_label()}</span>
+						<span class="text-xs text-gray-500 block">{m.sync_content_single_desc()}</span>
+					</div>
+				</label>
+
+				{#if supportsAnnouncements}
+					<label class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors {includeAnnouncements ? 'bg-white border-blue-400 shadow-2xs' : 'bg-white/70 border-gray-200 hover:bg-white'}">
+						<input
+							type="checkbox"
+							checked={includeAnnouncements}
+							onchange={(e) => (includeAnnouncements = e.currentTarget.checked)}
+							class="mt-0.5 rounded border-blue-300 text-blue-600 focus:ring-blue-500 h-4 w-4"
+						/>
+						<div class="min-w-0">
+							<span class="font-semibold text-sm text-gray-900 flex items-center gap-1">
+								<Megaphone class="w-3.5 h-3.5 text-blue-600" />
+								{m.sync_content_announcements_label()}
+							</span>
+							<span class="text-xs text-gray-500 block">{m.sync_content_announcements_desc()}</span>
+						</div>
+					</label>
+				{/if}
+			</div>
+
+			{#if includeSeriesEvents && !supportsNativeRecurrence}
+				<div class="pt-2 border-t border-blue-200/60">
+					<label class="flex items-center gap-2 cursor-pointer text-xs text-blue-900 font-medium">
+						<input
+							type="checkbox"
+							checked={syncSeriesMode === "master_only"}
+							onchange={(e) => {
+								if (e.currentTarget.checked) {
+									syncSeriesMode = "master_only";
+								} else {
+									syncSeriesMode = includeSingleEvents ? "all" : "series_only";
+								}
+							}}
+							class="rounded border-blue-300 text-blue-600 focus:ring-blue-500 h-3.5 w-3.5"
+						/>
+						<span>{m.sync_series_master_only()}</span>
+					</label>
+				</div>
+			{/if}
 			<p class="text-xs text-blue-800 leading-relaxed">
 				{m.sync_series_hint()}
 			</p>
+		</div>
 
-			<div class="pt-2 border-t border-blue-200/60">
-				<span class="block text-xs font-semibold uppercase tracking-wider text-blue-900 mb-1">
-					{m.sync_series_mode()}
-				</span>
-				<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-					<button
-						type="button"
-						class="px-3 py-2 text-xs font-medium rounded-md border text-left transition-colors {syncSeriesMode === 'all' ? 'bg-blue-600 text-white border-blue-600 shadow-sm' : 'bg-white text-gray-700 hover:bg-gray-50 border-gray-300'}"
-						onclick={() => {
-							syncSeriesMode = 'all';
-							excludeSeries = false;
-						}}
-					>
-						<span class="font-bold block">{m.sync_series_all()}</span>
-						<span class="text-[11px] {syncSeriesMode === 'all' ? 'text-blue-100' : 'text-gray-500'}">Sync series with recurrence or occurrences</span>
-					</button>
-
-					<button
-						type="button"
-						class="px-3 py-2 text-xs font-medium rounded-md border text-left transition-colors {syncSeriesMode === 'exclude' ? 'bg-amber-600 text-white border-amber-600 shadow-sm' : 'bg-white text-gray-700 hover:bg-gray-50 border-gray-300'}"
-						onclick={() => {
-							syncSeriesMode = 'exclude';
-							excludeSeries = true;
-						}}
-					>
-						<span class="font-bold block">{m.sync_series_exclude()}</span>
-						<span class="text-[11px] {syncSeriesMode === 'exclude' ? 'text-amber-100' : 'text-gray-500'}">Skip series masters & virtual instances</span>
-					</button>
-
-					<button
-						type="button"
-						class="px-3 py-2 text-xs font-medium rounded-md border text-left transition-colors {syncSeriesMode === 'master_only' ? 'bg-blue-600 text-white border-blue-600 shadow-sm' : 'bg-white text-gray-700 hover:bg-gray-50 border-gray-300'}"
-						onclick={() => {
-							syncSeriesMode = 'master_only';
-							excludeSeries = false;
-						}}
-					>
-						<span class="font-bold block">{m.sync_series_master_only()}</span>
-						<span class="text-[11px] {syncSeriesMode === 'master_only' ? 'text-blue-100' : 'text-gray-500'}">Sync only master, suppress instances</span>
-					</button>
+		<!-- First-Class Tag Filters (Prominent for "Angebot" & other content tags) -->
+		<div class="border border-teal-200/80 bg-teal-50/30 rounded-lg p-4 space-y-3">
+			<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+				<div>
+					<h3 class="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
+						<TagIcon class="w-4 h-4 text-teal-600" />
+						{m.sync_tag_filters_title()}
+					</h3>
+					<p class="text-xs text-gray-600">{m.sync_tag_filters_hint()}</p>
 				</div>
+				<button
+					type="button"
+					onclick={toggleAngebotIncludedTag}
+					class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors self-start sm:self-auto {isAngebotTagIncluded ? 'bg-teal-600 text-white border-teal-600 shadow-2xs' : 'bg-white text-teal-800 border-teal-300 hover:bg-teal-50'}"
+				>
+					{#if isAngebotTagIncluded}
+						<Check class="w-3.5 h-3.5" />
+					{:else}
+						<Plus class="w-3.5 h-3.5" />
+					{/if}
+					{m.sync_quick_tag_angebot()}
+				</button>
+			</div>
+
+			{#if includedTags.length > 0 || excludedTags.length > 0}
+				<div class="flex flex-wrap gap-1.5">
+					{#each includedTags as tagToken (tagToken)}
+						<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-teal-100 text-teal-900 border border-teal-300">
+							<span>+ {resolveDisplayTagLabel(tagToken)}</span>
+							<button
+								type="button"
+								aria-label="Remove tag"
+								onclick={() => (includedTags = includedTags.filter((t) => t !== tagToken))}
+								class="hover:text-teal-700"
+							>
+								<X class="w-3 h-3" />
+							</button>
+						</span>
+					{/each}
+					{#each excludedTags as tagToken (tagToken)}
+						<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-rose-100 text-rose-900 border border-rose-300">
+							<span>− {resolveDisplayTagLabel(tagToken)}</span>
+							<button
+								type="button"
+								aria-label="Remove excluded tag"
+								onclick={() => (excludedTags = excludedTags.filter((t) => t !== tagToken))}
+								class="hover:text-rose-700"
+							>
+								<X class="w-3 h-3" />
+							</button>
+						</span>
+					{/each}
+				</div>
+			{/if}
+
+			<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+				<KioskMultiSelect title={m.sync_included_tags_label()} items={tags} bind:selectedIds={includedTags} />
+				<KioskMultiSelect title={m.sync_excluded_tags_label()} items={tags} bind:selectedIds={excludedTags} />
 			</div>
 		</div>
 
@@ -2938,22 +3632,17 @@
 			{/if}
 		</div>
 
-		<!-- Fine-grained Tags & Locations Selection (KioskMultiSelect) -->
-		<details class="space-y-4 border-t pt-4">
+		<!-- Fine-grained Locations & Specific Event Overrides -->
+		<details
+			open={includedLocationIds.length > 0 || excludedLocationIds.length > 0 || includedEventIds.length > 0 || excludedEventIds.length > 0}
+			class="space-y-4 border-t pt-4"
+		>
 			<summary class="text-base font-semibold text-gray-900 cursor-pointer select-none flex items-center justify-between">
-				<span>{m.fine_grained_display_selection()} (Tags, Locations & Events)</span>
+				<span>{m.fine_grained_display_selection()} (Locations & Events)</span>
 				<span class="text-xs text-gray-500 font-normal">Click to expand</span>
 			</summary>
 
 			<div class="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2">
-				<!-- Tags -->
-				<div class="space-y-2">
-					<KioskMultiSelect title={m.included_tags()} items={tags} bind:selectedIds={includedTags} />
-				</div>
-				<div class="space-y-2">
-					<KioskMultiSelect title={m.excluded_tags()} items={tags} bind:selectedIds={excludedTags} />
-				</div>
-
 				<!-- Locations -->
 				<div class="space-y-2">
 					<KioskMultiSelect title={m.included_locations ? m.included_locations() : "Included Locations"} items={locations} bind:selectedIds={includedLocationIds} />
@@ -2978,6 +3667,15 @@
 		{/if}
 		{#if fields?.settings?.syncSeriesMode}
 			<input {...fields.settings.syncSeriesMode.as("hidden", syncSeriesMode)} />
+		{/if}
+		{#if fields?.settings?.includeSingleEvents}
+			<input {...fields.settings.includeSingleEvents.as("hidden", String(includeSingleEvents))} />
+		{/if}
+		{#if fields?.settings?.includeSeriesEvents}
+			<input {...fields.settings.includeSeriesEvents.as("hidden", String(includeSeriesEvents))} />
+		{/if}
+		{#if fields?.settings?.includeAnnouncements}
+			<input {...fields.settings.includeAnnouncements.as("hidden", String(includeAnnouncements))} />
 		{/if}
 		{#if fields?.settings?.excludeNonPublic}
 			<input {...fields.settings.excludeNonPublic.as("hidden", String(excludeNonPublic))} />
@@ -3486,7 +4184,7 @@
 									Only participants who have <strong>at least one</strong> of the selected roles will be synchronized:
 								</p>
 								<div class="flex flex-wrap gap-2">
-									{#each eventRoles as role}
+									{#each eventRoles as role (role.id)}
 										{@const isSelected = includedContactRoles.includes(role.id) || includedContactRoles.includes(role.name)}
 										<button
 											type="button"
@@ -3522,7 +4220,7 @@
 									Participants with any of the selected roles will be <strong>omitted</strong>:
 								</p>
 								<div class="flex flex-wrap gap-2">
-									{#each eventRoles as role}
+									{#each eventRoles as role (role.id)}
 										{@const isSelected = excludedContactRoles.includes(role.id) || excludedContactRoles.includes(role.name)}
 										<button
 											type="button"

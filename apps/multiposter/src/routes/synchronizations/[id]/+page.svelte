@@ -106,9 +106,19 @@
         if (providerType === "microsoft-calendar") return "Microsoft Calendar";
         if (providerType === "microsoft-contacts") return "Microsoft Contacts";
         if (providerType === "microsoft-resources") return "Microsoft Resources & Rooms";
+        if (providerType === "berlin-de-main-calendar") return m.berlin_de_main_calendar();
+        if (providerType === "berlin-de-mh-calendar") return m.berlin_de_mh_calendar();
+        if (providerType === "kultur-ring") return m.kultur_ring ? m.kultur_ring() : "Kultur Ring";
+        if (providerType === "hilfsangebote-de") return m.hilfsangebote_de ? m.hilfsangebote_de() : "Hilfsangebote.de";
+        if (providerType === "wp-the-events-calendar") return m.wp_the_events_calendar();
+        if (providerType === "wp-ac-calendar") return m.wp_ac_calendar ? m.wp_ac_calendar() : "WP AC Calendar";
         if (providerType === "email") return "E-Mail (Brevo)";
         if (providerType === "instagram") return "Instagram";
-        if (providerType === "wp-ac-calendar") return m.wp_ac_calendar ? m.wp_ac_calendar() : "WP AC Calendar";
+        if (providerType === "nebenan-de") return "Nebenan.de";
+        if (providerType === "eventbrite") return "Eventbrite";
+        if (providerType === "meetup") return "Meetup";
+        if (providerType === "seniorennetz-berlin") return "Seniorennetz Berlin";
+        if (providerType === "bewegungsatlas-berlin") return "Bewegungsatlas Berlin";
         return providerType;
     }
 
