@@ -1589,7 +1589,7 @@
 
             <!-- Middle Section: Programme Event Grid (Single Page Multi-Column Flow) -->
             <div
-                class="poster-events-grid flex-1 px-8 py-3.5"
+                class="poster-events-grid flex-1 px-8 py-2"
                 style="column-count: {effectiveColumns}; column-gap: 2rem; {effectiveColumns > 1 ? 'column-rule: 1px solid #e2e8f0;' : ''}"
             >
                 <!-- Optional Grid Top Slot for Custom Sections -->
@@ -1629,19 +1629,19 @@
                         <div
                             role="button"
                             tabindex="0"
-                            class="kiosk-item-typography {cardSettings[item.id]?.fontFamily ? 'kiosk-has-custom-font' : ''} poster-event-item mb-3 pb-2 break-inside-avoid transition-all rounded-r-md border-y border-r p-2 shadow-2xs cursor-pointer {selectedCardId === item.id ? 'bg-amber-100/90 dark:bg-amber-950/40 ring-2 ring-amber-400 dark:ring-amber-500 shadow-md print:bg-white print:ring-0 print:shadow-none' : (isSpecialNonSeries ? 'border-l-4 border-l-amber-500 bg-amber-50/85 border-y-amber-200/80 border-r-amber-200/80 ring-1 ring-amber-400/20' : isCompressed ? 'border-l-[3.5px] border-l-indigo-400 bg-slate-50/70 border-slate-200/60' : 'border-l-[3.5px] border-l-slate-300 bg-white border-slate-200/60')} {getCardPrintClasses(cardSettings[item.id], elementSettings.events, printOptions.previewGreyscaleOnScreen)} {density === 'compact' ? 'mb-1.5 pb-1.5 text-[11px]' : density === 'relaxed' ? 'mb-4 pb-2.5 text-[13px]' : 'text-xs'}"
+                            class="kiosk-item-typography {cardSettings[item.id]?.fontFamily ? 'kiosk-has-custom-font' : ''} poster-event-item break-inside-avoid transition-all rounded-r-md border-y border-r shadow-2xs cursor-pointer {selectedCardId === item.id ? 'bg-amber-100/90 dark:bg-amber-950/40 ring-2 ring-amber-400 dark:ring-amber-500 shadow-md print:bg-white print:ring-0 print:shadow-none' : (isSpecialNonSeries ? 'border-l-4 border-l-amber-500 bg-amber-50/85 border-y-amber-200/80 border-r-amber-200/80 ring-1 ring-amber-400/20' : isCompressed ? 'border-l-[3.5px] border-l-indigo-400 bg-slate-50/70 border-slate-200/60' : 'border-l-[3.5px] border-l-slate-300 bg-white border-slate-200/60')} {getCardPrintClasses(cardSettings[item.id], elementSettings.events, printOptions.previewGreyscaleOnScreen)} {density === 'compact' ? 'mb-0.5 text-[11px]' : density === 'relaxed' ? 'mb-2 text-[13px]' : 'mb-1 text-xs'} {showEventQr ? (density === 'compact' ? 'px-1.5 py-0.5' : density === 'relaxed' ? 'px-2 py-1' : 'px-2 py-0.5') : (density === 'compact' ? 'px-1.5 py-1' : density === 'relaxed' ? 'px-2 py-1.5' : 'px-2 py-1')}"
                             style={getItemTypographyStyle(cardSettings[item.id]?.fontFamily, cardSettings[item.id]?.fontScale)}
                             onclick={(e) => { e.stopPropagation(); selectedCardId = selectedCardId === item.id ? null : item.id; }}
                             onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); selectedCardId = selectedCardId === item.id ? null : item.id; } }}
                         >
-                            <div class="flex items-start gap-3">
+                            <div class="flex items-start {density === 'relaxed' ? 'gap-2.5' : 'gap-2'}">
                                 <!-- Left Visual: QR Code or Date Badge Block fallback -->
                                 {#if showEventQr}
-                                    <div class="qr-code-box flex flex-col items-center justify-center p-0.5 shrink-0 {getElementPrintClasses(elementSettings.qrCodes, printOptions.previewGreyscaleOnScreen)}">
+                                    <div class="qr-code-box flex flex-col items-center justify-center p-0 shrink-0 {getElementPrintClasses(elementSettings.qrCodes, printOptions.previewGreyscaleOnScreen)}">
                                         <img
                                             src={evt.qrCodeDataUrl || evt.qrCodePath}
                                             alt="QR"
-                                            class="{density === 'compact' ? 'w-12 h-12' : density === 'relaxed' ? 'w-[66px] h-[66px]' : 'w-[54px] h-[54px]'} object-contain"
+                                            class="{density === 'compact' ? 'w-10 h-10' : density === 'relaxed' ? 'w-[54px] h-[54px]' : 'w-11 h-11'} object-contain"
                                         />
                                     </div>
                                 {:else if !isEvt}

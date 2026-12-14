@@ -1221,7 +1221,7 @@
 				{/if}
 
 				<div
-					class="poster-events-grid flex-1 px-8 py-3"
+					class="poster-events-grid flex-1 px-8 py-2"
 					style="column-count: {effectiveColumns}; column-gap: 1.75rem; {effectiveColumns > 1 ? 'column-rule: 1px solid #edeff4;' : ''}"
 				>
 					{#if customSections.some((s) => s.enabled && s.slot === 'grid_top')}
@@ -1290,7 +1290,7 @@
 							<div
 								role="button"
 								tabindex="0"
-								class="hier-card-accent kiosk-item-typography {cardSettings[item.id]?.fontFamily ? 'kiosk-has-custom-font' : ''} poster-event-item mb-3 pb-2 break-inside-avoid transition-all rounded-xl border p-2.5 shadow-2xs cursor-pointer {selectedCardId === item.id ? 'bg-amber-100/90 ring-2 ring-amber-400 print:bg-white print:ring-0' : isSpecialNonSeries ? 'border-l-4 border-l-[#fcc505] bg-[#fffcf7] border-[#fcc505]/45' : isCompressed ? 'border-l-4 border-l-[#6950fc] bg-[#f0e7f3]/50 border-[#6950fc]/25' : 'border-l-4 border-l-[#40b28f] bg-white border-[#edeff4]'} {getCardPrintClasses(cardSettings[item.id], elementSettings.events, printOptions.previewGreyscaleOnScreen)} {density === 'compact' ? 'mb-1.5 pb-1.5 text-[11px]' : density === 'relaxed' ? 'mb-4 pb-2.5 text-[13px]' : 'text-xs'}"
+								class="hier-card-accent kiosk-item-typography {cardSettings[item.id]?.fontFamily ? 'kiosk-has-custom-font' : ''} poster-event-item break-inside-avoid transition-all rounded-xl border shadow-2xs cursor-pointer {selectedCardId === item.id ? 'bg-amber-100/90 ring-2 ring-amber-400 print:bg-white print:ring-0' : isSpecialNonSeries ? 'border-l-4 border-l-[#fcc505] bg-[#fffcf7] border-[#fcc505]/45' : isCompressed ? 'border-l-4 border-l-[#6950fc] bg-[#f0e7f3]/50 border-[#6950fc]/25' : 'border-l-4 border-l-[#40b28f] bg-white border-[#edeff4]'} {getCardPrintClasses(cardSettings[item.id], elementSettings.events, printOptions.previewGreyscaleOnScreen)} {density === 'compact' ? 'mb-0.5 text-[11px]' : density === 'relaxed' ? 'mb-2 text-[13px]' : 'mb-1 text-xs'} {showEventQr ? (density === 'compact' ? 'px-2 py-0.5' : density === 'relaxed' ? 'px-2.5 py-1' : 'px-2 py-0.5') : (density === 'compact' ? 'px-2 py-1' : density === 'relaxed' ? 'px-2.5 py-1.5' : 'px-2 py-1')}"
 								style={getItemTypographyStyle(
 									cardSettings[item.id]?.fontFamily,
 									cardSettings[item.id]?.fontScale
@@ -1307,15 +1307,15 @@
 									}
 								}}
 							>
-								<div class="flex items-start gap-3">
+								<div class="flex items-start {density === 'relaxed' ? 'gap-2.5' : 'gap-2'}">
 									{#if showEventQr}
 										<div
-											class="qr-code-box flex flex-col items-center justify-center p-0.5 shrink-0 {getElementPrintClasses(elementSettings.qrCodes, printOptions.previewGreyscaleOnScreen)}"
+											class="qr-code-box flex flex-col items-center justify-center p-0 shrink-0 {getElementPrintClasses(elementSettings.qrCodes, printOptions.previewGreyscaleOnScreen)}"
 										>
 											<img
 												src={evt.qrCodeDataUrl || evt.qrCodePath}
 												alt="QR"
-												class="{density === 'compact' ? 'w-12 h-12' : density === 'relaxed' ? 'w-[66px] h-[66px]' : 'w-[54px] h-[54px]'} object-contain"
+												class="{density === 'compact' ? 'w-10 h-10' : density === 'relaxed' ? 'w-[54px] h-[54px]' : 'w-11 h-11'} object-contain"
 											/>
 										</div>
 									{:else if !isEvt}
