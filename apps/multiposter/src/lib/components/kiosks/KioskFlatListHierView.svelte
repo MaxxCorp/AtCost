@@ -484,6 +484,27 @@
 	}
 </script>
 
+<svelte:head>
+	{@html `<style>
+		@page {
+			margin: 8mm 10mm;
+			size: A4 portrait;
+		}
+		@media print {
+			@page {
+				margin: 8mm 10mm;
+				size: A4 portrait;
+			}
+			body {
+				background-color: #ffffff !important;
+				color: #000000 !important;
+				-webkit-print-color-adjust: exact !important;
+				print-color-adjust: exact !important;
+			}
+		}
+	</style>`}
+</svelte:head>
+
 <div
 	class="min-h-screen bg-slate-100 dark:bg-slate-900 py-6 pb-24 px-3 sm:px-6 lg:px-8 text-slate-800 dark:text-slate-100 print:bg-white print:p-0 print:pb-0 print:m-0 print:text-black"
 >
@@ -1546,16 +1567,6 @@
 	}
 
 	@media print {
-		@page {
-			margin: 8mm 10mm;
-			size: A4 portrait;
-		}
-		:global(body) {
-			background-color: #ffffff !important;
-			color: #000000 !important;
-			-webkit-print-color-adjust: exact !important;
-			print-color-adjust: exact !important;
-		}
 		.print-omit-ci .ci-area {
 			visibility: hidden !important;
 		}

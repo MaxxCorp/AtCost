@@ -36,7 +36,9 @@
         UserCheck,
         FileImage,
         LayoutTemplate,
-        Palette
+        Palette,
+        Megaphone,
+        PanelBottom
     } from "@lucide/svelte";
     import CiTopTriangle from "./ci/CiTopTriangle.svelte";
     import CiBottomTriangle from "./ci/CiBottomTriangle.svelte";
@@ -346,6 +348,7 @@
     });
     let showTimes = $state<boolean>(true);
     let showLocationQr = $state<boolean>(true);
+    let showFooter = $state<boolean>(true);
     let customProgrammeTitle = $state<string>("");
     let customProgrammeSubtitle = $state<string>("");
 
@@ -473,6 +476,7 @@
                 if (typeof prefs.docFontScale === 'number') docFontScale = prefs.docFontScale;
                 if (prefs.showTimes !== undefined) showTimes = prefs.showTimes;
                 if (prefs.showLocationQr !== undefined) showLocationQr = prefs.showLocationQr;
+                if (prefs.showFooter !== undefined) showFooter = prefs.showFooter;
                 if (prefs.compressSeries !== undefined) compressSeries = prefs.compressSeries;
                 if (prefs.customProgrammeTitle !== undefined) customProgrammeTitle = prefs.customProgrammeTitle;
                 if (prefs.customProgrammeSubtitle !== undefined) customProgrammeSubtitle = prefs.customProgrammeSubtitle;
@@ -522,6 +526,7 @@
                 cardSettings,
                 showTimes,
                 showLocationQr,
+                showFooter,
                 compressSeries,
                 customProgrammeTitle,
                 customProgrammeSubtitle,
@@ -544,7 +549,7 @@
             customLocationLogoUrl, locationLogoSizeMode, locationLogoHeight, locationLogoMaxWidth,
             locationLogoOffsetY, showSponsors, sponsorSectionTitle,
             sponsorPosition, sponsors, ciPreset, customPresets, printOptions, elementSettings, descriptionStyle, itemDescriptions, itemPercentages, cardSettings, showTimes,
-            showLocationQr, compressSeries, customProgrammeTitle, customProgrammeSubtitle,
+            showLocationQr, showFooter, compressSeries, customProgrammeTitle, customProgrammeSubtitle,
             activeLocationId, visibleComponents.contacts, visibleComponents.participants,
             visibleComponents.publicStatus, visibleComponents.descriptions, visibleComponents.qrCodes,
             visibleComponents.ticketPrice, visibleComponents.rooms, visibleComponents.tags,
@@ -677,7 +682,7 @@
             descriptionStyle, compressSeries, visibleComponents.descriptions,
             visibleComponents.contacts, visibleComponents.participants, visibleComponents.heroImage,
             visibleComponents.internalNotes, visibleComponents.rooms, visibleComponents.ticketPrice,
-            docFontFamily, docFontScale, cardSettings
+            showFooter, docFontFamily, docFontScale, cardSettings
         ];
         // Wait for DOM update
         setTimeout(checkPageOverflow, 150);
@@ -860,23 +865,27 @@
 </script>
 
 <svelte:head>
-    <style>
+    {@html `<style>
+        @page {
+            size: ${paperSize === 'A3' ? 'A3 portrait' : 'A4 portrait'};
+            margin: 0 !important;
+        }
         @media print {
             @page {
-                size: {paperSize === 'A3' ? '297mm 420mm' : '210mm 297mm'};
+                size: ${paperSize === 'A3' ? 'A3 portrait' : 'A4 portrait'};
                 margin: 0 !important;
             }
-            :global(html),
-            :global(body) {
-                width: {paperSize === 'A3' ? '297mm' : '210mm'} !important;
-                max-width: {paperSize === 'A3' ? '297mm' : '210mm'} !important;
-                height: {paperSize === 'A3' ? '420mm' : '297mm'} !important;
-                max-height: {paperSize === 'A3' ? '420mm' : '297mm'} !important;
+            html,
+            body {
+                width: ${paperSize === 'A3' ? '297mm' : '210mm'} !important;
+                max-width: ${paperSize === 'A3' ? '297mm' : '210mm'} !important;
+                height: ${paperSize === 'A3' ? '420mm' : '297mm'} !important;
+                max-height: ${paperSize === 'A3' ? '420mm' : '297mm'} !important;
                 margin: 0 !important;
                 padding: 0 !important;
             }
         }
-    </style>
+    </style>`}
 </svelte:head>
 
 {#snippet rightVisuals(item: PosterDisplayItem, evt: EnrichedEvent, _isEvt?: boolean)}
@@ -1385,6 +1394,17 @@
                 <span>{m.poster_sponsors()}</span>
             </button>
 
+            <!-- Quick Toggle: Footer -->
+            <button
+                type="button"
+                onclick={() => (showFooter = !showFooter)}
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition {showFooter ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-300' : 'bg-slate-50 dark:bg-slate-800 text-slate-500 border-slate-200 line-through'}"
+                title="Fußzeile (Kontakt & Stand) ein-/ausschalten"
+            >
+                <PanelBottom class="w-3.5 h-3.5" />
+                <span>Fußzeile</span>
+            </button>
+
             <!-- Print Mode Selector Pill -->
             <div class="relative inline-flex items-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5">
                 <select
@@ -1534,17 +1554,26 @@
                 <!-- Editorial Header -->
                 <div class="poster-top-container shrink-0">
                     <header class="poster-header px-8 pt-2 pb-1 flex flex-col gap-1 {getElementPrintClasses(elementSettings.header, printOptions.previewGreyscaleOnScreen)}">
-                        <div class="flex items-center justify-between gap-4">
-                            <div>
+                        <div class="w-full">
+                            <div class="flex items-baseline justify-between gap-4">
                                 <h2 class="text-xl sm:text-2xl font-black uppercase tracking-tight text-slate-900 leading-none">
                                     {programmeMonthTitle}
                                 </h2>
-                                {#if customProgrammeSubtitle}
-                                    <p class="text-xs text-slate-600 font-medium mt-0.5">
-                                        {customProgrammeSubtitle}
-                                    </p>
+                                {#if !showFooter || !elementSettings.ciBottom.enabled}
+                                    <span class="text-[10px] text-slate-500 font-medium whitespace-nowrap shrink-0">
+                                        Stand: {new Date().toLocaleDateString()}
+                                    </span>
+                                {:else if elementSettings.ciBottom.printBehavior === 'omit'}
+                                    <span class="hidden print:inline text-[10px] text-slate-500 font-medium whitespace-nowrap shrink-0">
+                                        Stand: {new Date().toLocaleDateString()}
+                                    </span>
                                 {/if}
                             </div>
+                            {#if customProgrammeSubtitle}
+                                <p class="text-xs text-slate-600 font-medium mt-0.5">
+                                    {customProgrammeSubtitle}
+                                </p>
+                            {/if}
                         </div>
                     </header>
                 </div>
@@ -1608,12 +1637,19 @@
                             <div class="flex items-start gap-3">
                                 <!-- Left Visual: QR Code or Date Badge Block fallback -->
                                 {#if showEventQr}
-                                    <div class="flex flex-col items-center justify-center p-1 bg-white border border-slate-200 rounded shrink-0 shadow-2xs {getElementPrintClasses(elementSettings.qrCodes, printOptions.previewGreyscaleOnScreen)}">
+                                    <div class="qr-code-box flex flex-col items-center justify-center p-0.5 shrink-0 {getElementPrintClasses(elementSettings.qrCodes, printOptions.previewGreyscaleOnScreen)}">
                                         <img
                                             src={evt.qrCodeDataUrl || evt.qrCodePath}
                                             alt="QR"
                                             class="{density === 'compact' ? 'w-12 h-12' : density === 'relaxed' ? 'w-[66px] h-[66px]' : 'w-[54px] h-[54px]'} object-contain"
                                         />
+                                    </div>
+                                {:else if !isEvt}
+                                    <div
+                                        class="poster-date-pill shrink-0 flex items-center justify-center min-w-[44px] py-2 px-1 rounded bg-slate-900 text-amber-300"
+                                        aria-label={m.feature_announcements_title?.() ?? "Ankündigung"}
+                                    >
+                                        <Megaphone class="w-5 h-5" />
                                     </div>
                                 {:else if isCompressed}
                                     <div class="poster-date-pill shrink-0 flex flex-col items-center justify-center min-w-[44px] py-1 px-1 rounded bg-slate-900 text-white font-mono text-center">
@@ -1981,6 +2017,7 @@
             </div>
 
             <!-- Bottom Corporate Identity Triangle (SVG) -->
+            {#if showFooter}
             <div class="ci-area shrink-0 {getElementPrintClasses(elementSettings.ciBottom, printOptions.previewGreyscaleOnScreen)} {printOptions.printMode === 'omit_ci' ? 'print:invisible' : ''}">
                 <CiBottomTriangle
                     preset={ciPreset}
@@ -2003,6 +2040,7 @@
                     onSelect={(id) => { selectedCardId = selectedCardId === id ? null : id; }}
                 />
             </div>
+            {/if}
         </article>
     </div>
 </main>
@@ -2610,6 +2648,10 @@
                             <input type="checkbox" bind:checked={visibleComponents.openingHours} class="rounded text-emerald-600" />
                             <span>{m.component_opening_hours?.() || "Öffnungszeiten"}</span>
                         </label>
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input type="checkbox" bind:checked={showFooter} class="rounded text-emerald-600" />
+                            <span>Fußzeile (Kontakt &amp; Stand)</span>
+                        </label>
                     </div>
 
                     <div class="pt-2">
@@ -2911,11 +2953,6 @@
 
     /* ZERO-OVERFLOW GUARANTEED PRINT STYLES */
     @media print {
-        @page {
-            size: portrait;
-            margin: 0 !important;
-        }
-
         :global(html),
         :global(body) {
             margin: 0 !important;

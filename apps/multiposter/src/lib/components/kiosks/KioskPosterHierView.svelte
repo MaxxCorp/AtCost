@@ -40,7 +40,9 @@
 		FileImage,
 		LayoutTemplate,
 		Palette,
-		FileText
+		FileText,
+		Megaphone,
+		PanelBottom
 	} from '@lucide/svelte';
 	import HierHeaderBand from './hier/HierHeaderBand.svelte';
 	import HierFooterBand from './hier/HierFooterBand.svelte';
@@ -255,6 +257,7 @@
 	let docFontFamily = $state<string>('default');
 	let docFontScale = $state<number>(1);
 	let showTimes = $state<boolean>(true);
+	let showFooter = $state<boolean>(true);
 	let customProgrammeTitle = $state<string>('');
 	let customProgrammeSubtitle = $state<string>('');
 	let visibleComponents = $state<VisibleComponentsState>({ ...defaultVisibleComponents });
@@ -410,6 +413,7 @@
 				if (typeof prefs.docFontFamily === 'string') docFontFamily = prefs.docFontFamily;
 				if (typeof prefs.docFontScale === 'number') docFontScale = prefs.docFontScale;
 				if (prefs.showTimes !== undefined) showTimes = prefs.showTimes;
+				if (prefs.showFooter !== undefined) showFooter = prefs.showFooter;
 				if (prefs.compressSeries !== undefined) compressSeries = prefs.compressSeries;
 				if (prefs.customProgrammeTitle !== undefined)
 					customProgrammeTitle = prefs.customProgrammeTitle;
@@ -450,6 +454,7 @@
 					itemPercentages,
 					cardSettings,
 					showTimes,
+					showFooter,
 					compressSeries,
 					customProgrammeTitle,
 					customProgrammeSubtitle,
@@ -483,6 +488,7 @@
 			itemPercentages,
 			cardSettings,
 			showTimes,
+			showFooter,
 			compressSeries,
 			customProgrammeTitle,
 			customProgrammeSubtitle,
@@ -624,7 +630,8 @@
 			visibleComponents.ticketPrice,
 			docFontFamily,
 			docFontScale,
-			cardSettings
+			cardSettings,
+			showFooter
 		];
 		const id = setTimeout(checkPageOverflow, 150);
 		return () => clearTimeout(id);
@@ -710,23 +717,27 @@
 </script>
 
 <svelte:head>
-	<style>
+	{@html `<style>
+		@page {
+			size: ${paperSize === 'A3' ? 'A3 portrait' : 'A4 portrait'};
+			margin: 0 !important;
+		}
 		@media print {
 			@page {
-				size: {paperSize === 'A3' ? '297mm 420mm' : '210mm 297mm'};
+				size: ${paperSize === 'A3' ? 'A3 portrait' : 'A4 portrait'};
 				margin: 0 !important;
 			}
-			:global(html),
-			:global(body) {
-				width: {paperSize === 'A3' ? '297mm' : '210mm'} !important;
-				max-width: {paperSize === 'A3' ? '297mm' : '210mm'} !important;
-				height: {paperSize === 'A3' ? '420mm' : '297mm'} !important;
-				max-height: {paperSize === 'A3' ? '420mm' : '297mm'} !important;
+			html,
+			body {
+				width: ${paperSize === 'A3' ? '297mm' : '210mm'} !important;
+				max-width: ${paperSize === 'A3' ? '297mm' : '210mm'} !important;
+				height: ${paperSize === 'A3' ? '420mm' : '297mm'} !important;
+				max-height: ${paperSize === 'A3' ? '420mm' : '297mm'} !important;
 				margin: 0 !important;
 				padding: 0 !important;
 			}
 		}
-	</style>
+	</style>`}
 </svelte:head>
 
 {#snippet rightVisuals(item: PosterDisplayItem, evt: EnrichedEvent)}
@@ -1033,6 +1044,16 @@
 				<span>{m.poster_sponsors()}</span>
 			</button>
 
+			<button
+				type="button"
+				onclick={() => (showFooter = !showFooter)}
+				class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border {showFooter ? 'bg-[#f0e7f3] text-[#6950fc] border-[#6950fc]/30' : 'bg-slate-50 text-slate-500 border-slate-200 line-through'}"
+				title="Fußzeile (Kontakt & Stand) ein-/ausschalten"
+			>
+				<PanelBottom class="w-3.5 h-3.5" />
+				<span>Fußzeile</span>
+			</button>
+
 			<select
 				bind:value={printOptions.printMode}
 				class="text-xs font-semibold rounded-md border border-slate-300 bg-white dark:bg-slate-800 py-1 pl-2 pr-6"
@@ -1164,13 +1185,24 @@
 					<header
 						class="poster-header px-8 pt-3 pb-1.5 flex items-end justify-between gap-4 {getElementPrintClasses(elementSettings.header, printOptions.previewGreyscaleOnScreen)}"
 					>
-						<div>
-							<h2
-								class="text-xl sm:text-2xl font-black uppercase tracking-tight leading-none"
-								style="color: {HIER_PALETTE.primaryDigital};"
-							>
-								{programmeMonthTitle}
-							</h2>
+						<div class="w-full">
+							<div class="flex items-baseline justify-between gap-4">
+								<h2
+									class="text-xl sm:text-2xl font-black uppercase tracking-tight leading-none"
+									style="color: {HIER_PALETTE.primaryDigital};"
+								>
+									{programmeMonthTitle}
+								</h2>
+								{#if !showFooter || !elementSettings.ciBottom.enabled}
+									<span class="text-[10px] text-slate-500 font-medium whitespace-nowrap shrink-0">
+										Stand: {new Date().toLocaleDateString()}
+									</span>
+								{:else if elementSettings.ciBottom.printBehavior === 'omit'}
+									<span class="hidden print:inline text-[10px] text-slate-500 font-medium whitespace-nowrap shrink-0">
+										Stand: {new Date().toLocaleDateString()}
+									</span>
+								{/if}
+							</div>
 							{#if programmeLocationSubtitle}
 								<p class="text-xs font-bold mt-1" style="color: {HIER_PALETTE.navy};">
 									{currentLocation?.name ? `${currentLocation.name} • ` : ''}{programmeLocationSubtitle}
@@ -1278,13 +1310,20 @@
 								<div class="flex items-start gap-3">
 									{#if showEventQr}
 										<div
-											class="flex flex-col items-center justify-center p-1 bg-white border border-[#6950fc]/20 rounded-lg shrink-0 {getElementPrintClasses(elementSettings.qrCodes, printOptions.previewGreyscaleOnScreen)}"
+											class="qr-code-box flex flex-col items-center justify-center p-0.5 shrink-0 {getElementPrintClasses(elementSettings.qrCodes, printOptions.previewGreyscaleOnScreen)}"
 										>
 											<img
 												src={evt.qrCodeDataUrl || evt.qrCodePath}
 												alt="QR"
 												class="{density === 'compact' ? 'w-12 h-12' : density === 'relaxed' ? 'w-[66px] h-[66px]' : 'w-[54px] h-[54px]'} object-contain"
 											/>
+										</div>
+									{:else if !isEvt}
+										<div
+											class="hier-date-pill shrink-0 flex items-center justify-center min-w-[44px] py-2 px-1 rounded-lg bg-[#da5096] text-white"
+											aria-label={m.feature_announcements_title?.() ?? 'Ankündigung'}
+										>
+											<Megaphone class="w-5 h-5" />
 										</div>
 									{:else if isCompressed}
 										<div
@@ -1525,6 +1564,7 @@
 			</div>
 
 			<!-- Bottom HIER. Footer Band -->
+			{#if showFooter}
 			<div
 				class="ci-area shrink-0 {getElementPrintClasses(elementSettings.ciBottom, printOptions.previewGreyscaleOnScreen)} {printOptions.printMode === 'omit_ci' ? 'print:invisible' : ''}"
 			>
@@ -1551,6 +1591,7 @@
 					}}
 				/>
 			</div>
+			{/if}
 		</article>
 	</div>
 </main>
@@ -1899,10 +1940,6 @@
 	}
 
 	@media print {
-		@page {
-			size: portrait;
-			margin: 0 !important;
-		}
 		:global(html),
 		:global(body) {
 			margin: 0 !important;

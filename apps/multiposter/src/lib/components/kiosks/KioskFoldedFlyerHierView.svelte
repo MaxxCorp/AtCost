@@ -627,6 +627,33 @@
 	}
 </script>
 
+<svelte:head>
+	{@html `<style>
+		@page {
+			size: 297mm 210mm;
+			margin: 0;
+		}
+		@media print {
+			@page {
+				size: 297mm 210mm;
+				margin: 0;
+			}
+			html,
+			body {
+				margin: 0 !important;
+				padding: 0 !important;
+				width: 297mm !important;
+				height: auto !important;
+				min-height: 100% !important;
+				background: #ffffff !important;
+				color: #000000 !important;
+				-webkit-print-color-adjust: exact !important;
+				print-color-adjust: exact !important;
+			}
+		}
+	</style>`}
+</svelte:head>
+
 <div
 	class="min-h-screen bg-slate-100 dark:bg-slate-900 py-6 pb-24 px-2 sm:px-4 lg:px-6 text-slate-800 dark:text-slate-100 print:bg-white print:p-0 print:pb-0 print:m-0 print:min-h-0 print:h-auto print:text-black"
 >
@@ -1701,22 +1728,6 @@
 	}
 
 	@media print {
-		@page {
-			size: 297mm 210mm;
-			margin: 0;
-		}
-		:global(html),
-		:global(body) {
-			margin: 0 !important;
-			padding: 0 !important;
-			width: 297mm !important;
-			height: auto !important;
-			min-height: 100% !important;
-			background: #ffffff !important;
-			color: #000000 !important;
-			-webkit-print-color-adjust: exact !important;
-			print-color-adjust: exact !important;
-		}
 		.flyer-document-pair,
 		.flyer-wrapper {
 			margin: 0 !important;
